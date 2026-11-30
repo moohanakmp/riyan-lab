@@ -287,6 +287,8 @@ body.today-view .orbit-quote strong{font-size:22px}
 body.today-view .orbit-spark{top:auto;bottom:12px;right:12px;width:72px;height:30px;opacity:.85}
 .orbit-quote-status::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:#22c55e;margin-right:5px;vertical-align:1px}
 .orbit-quote.stale .orbit-quote-status::before{background:#f5a524}
+.orbit-quote.stale [id^="orbit-price-"]{opacity:.45}
+.orbit-quote.stale .orbit-quote-status{color:#f5a524}
 body.today-view #tdb .sig-wrap>.sec-ttl{display:none}
 body.today-view #tdb .dash-hero{min-height:0;padding:18px 20px;margin-bottom:6px}
 body.today-view #tdb .dash-hero .big{font-size:36px}

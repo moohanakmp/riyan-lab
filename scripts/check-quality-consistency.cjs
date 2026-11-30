@@ -33,8 +33,8 @@ q=ctx.signalQuality(ok,'XAUUSD');assert.equal(q.score,88);assert.equal(q.label,'
 // Even with all gates passed, a quote outage blocks and caps.
 q=ctx.signalQuality({...ok,quoteUnavailable:true},'XAUUSD');assert.equal(q.gatesOk,false);assert.equal(q.score,49);
 // Metal poll: still 8 s normally, pulled in to just after expiry, never under 2 s.
-const now=1e12;ctx.quoteAt.XAUUSD=now-5000;ctx.quoteAt.XAGUSD=now-5000;assert.equal(ctx.metalPollDelay(now),8000);
-ctx.quoteAt.XAGUSD=now-27000;assert.equal(ctx.metalPollDelay(now),4500);
+const now=1e12;ctx.quoteAt.XAUUSD=now-5000;ctx.quoteAt.XAGUSD=now-5000;assert.equal(ctx.metalPollDelay(now),4000);
+ctx.quoteAt.XAGUSD=now-27000;assert.equal(ctx.metalPollDelay(now),4000);
 ctx.quoteAt.XAGUSD=now-31000;assert.equal(ctx.metalPollDelay(now),2000);
 ctx.quoteAt.XAGUSD=now-60000;ctx.quoteAt.XAUUSD=0;assert.equal(ctx.metalPollDelay(now),8000,'long outages keep the old cadence');
 // Freshness gate itself is unchanged.

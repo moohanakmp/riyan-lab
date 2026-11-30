@@ -124,7 +124,9 @@
       const change=Number.isFinite(value)&&dayOpen[sym]>0?(value/dayOpen[sym]-1)*100:null;
       $('orbit-change-'+sym).textContent=change==null?'Change unavailable':(change>=0?'+':'')+change.toFixed(2)+'%';
       $('orbit-change-'+sym).className='orbit-change '+(change==null?'':change>=0?'up':'dn');
-      status.textContent=fresh?'Live':'Stale';
+      // An expired quote is never shown as current: the price is dimmed and the status says how old it is.
+      const seen=typeof lastQuoteAt!=='undefined'?lastQuoteAt[sym]:0;
+      status.textContent=fresh?'Live':Number.isFinite(value)&&seen>0?'Stale · last quote '+new Date(seen).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',timeZone:'Asia/Kolkata'})+' IST':'No live quote';
       $('orbit-card-'+sym).classList.toggle('stale',!fresh);
       drawTrend(sym,change);
       const btn=$('orbit-card-'+sym);btn.classList.toggle('selected',selAsset===sym);
