@@ -78,26 +78,14 @@ public class BackgroundFeeds {
     void refreshQuote(String sym,ObjectNode out){
         boolean btc=sym.equals("BTCUSD");
         try{
-            String url=btc?"https://api.exchange.coinbase.com/products/BTC-USD/ticker":"https://api.gold-api.com/price/"+(sym.equals("XAUUSD")?"XAU":"XAG");
-            var q=get(url);
-            double price=q.path("price").asDouble(Double.NaN);long now=clock();
-            long at=btc?Instant.parse(q.path("time").asText()).toEpochMilli():metalQuoteTime(q,sym,now);
-            // gold-api publishes a new metal price about every 30 s and quotes are fresh for
-            // <30 s (unchanged). A quote fetched late in that cycle expired before the per-user
-            // scans ran, so the scanner reported "Fresh quote unavailable". When little time is
-            // left, wait for the next publish and fetch once more; keep the newer valid quote.
-            if(!btc&&now-at>=METAL_REFRESH_AFTER_MS){
-                long wait=Math.max(3500,at+31500-now);
-                if(wait<=METAL_MAX_WAIT_MS){
-                    pause(wait);
-                    try{
-                        var next=get(url);double nextPrice=next.path("price").asDouble(Double.NaN);
-                        long nextAt=metalQuoteTime(next,sym,clock());
-                        if(nextAt>at&&Double.isFinite(nextPrice)&&nextPrice>0){q=next;price=nextPrice;at=nextAt;}
-                    }catch(Exception ignored){/* keep the first quote; the 30 s gate below still applies */}
-                    now=clock();
-                }
-            }
+            // Metals: OKX spot index (updates about every second). gold-api.com was dropped on 2026-11-30:
+            // it matched COMEX futures (Yahoo GC=F), ~$22 (0.6%) above spot that day, so
+            // re-based candles and every signal level were that far from OANDA/MT5. Same source as the browser.
+            String url=btc?"https://api.exchange.coinbase.com/products/BTC-USD/ticker":metalQuoteUrl(sym);
+            var q=get(url);long now=clock();
+            double price;long at;
+            if(btc){price=q.path("price").asDouble(Double.NaN);at=Instant.parse(q.path("time").asText()).toEpochMilli();}
+            else{double[] v=metalIndexQuote(q,sym,now);price=v[0];at=(long)v[1];}
             if(!Double.isFinite(price)||price<=0||now-at>=30000||at>now+5000)throw new IllegalStateException("Quote stale or invalid");
             out.put("price",price).put("quoteAt",at);
             if(!btc){
@@ -116,7 +104,6 @@ public class BackgroundFeeds {
             }
         }catch(Exception e){if(e instanceof InterruptedException)Thread.currentThread().interrupt();out.remove(List.of("price","quoteAt"));out.put("quoteError",safeError(e));}
     }
-    static final long METAL_REFRESH_AFTER_MS=20000,METAL_MAX_WAIT_MS=12000;
     private final Map<String,double[]> lastBasis=new ConcurrentHashMap<>(); // sym -> {factor, at}
     private static void scale(ObjectNode k,double f){for(String key:List.of("o","h","l","c"))k.put(key,k.path(key).asDouble()*f);}
     /** Spot / perp factor measured at (nearly) the same moment, lightly smoothed. Falls back to the last 5m close. */
@@ -137,14 +124,18 @@ public class BackgroundFeeds {
         return f;
     }
     long clock(){return System.currentTimeMillis();}
-    void pause(long ms)throws InterruptedException{Thread.sleep(ms);}
     private String safeError(Exception e){return e.getMessage()==null?"Market data unavailable":e.getMessage().substring(0,Math.min(240,e.getMessage().length()));}
-    static long metalQuoteTime(JsonNode quote,String symbol,long now){
-        String code=symbol.equals("XAUUSD")?"XAU":"XAG";
-        long at=Instant.parse(quote.path("updatedAt").asText()).toEpochMilli();
-        if(!code.equals(quote.path("symbol").asText())||(quote.has("currency")&&!quote.path("currency").asText().equals("USD"))||at>now||now-at>=30000)
+    static String metalQuoteUrl(String sym){
+        return "https://www.okx.com/api/v5/market/index-tickers?instId="+(sym.equals("XAUUSD")?"XAU":"XAG")+"-USDT";
+    }
+    /** {price, providerTimeMs} from an OKX index ticker. Rejects the wrong instrument, bad values, >5 s future or >=30 s old. */
+    static double[] metalIndexQuote(JsonNode quote,String symbol,long now){
+        String inst=(symbol.equals("XAUUSD")?"XAU":"XAG")+"-USDT";
+        JsonNode d=quote.path("data").path(0);
+        double price=Double.parseDouble(d.path("idxPx").asText("NaN"));long at=Long.parseLong(d.path("ts").asText("-1"));
+        if(!"0".equals(quote.path("code").asText())||!inst.equals(d.path("instId").asText())||!Double.isFinite(price)||price<=0||at<=0||at>now+5000||now-at>=30000)
             throw new IllegalArgumentException("Metal quote stale or invalid");
-        return at;
+        return new double[]{price,Math.min(at,now)};
     }
     static ArrayNode normalize(JsonNode raw,long ms,long now,boolean coinbase,ObjectMapper json){
         var sorted=new TreeMap<Long,ObjectNode>();

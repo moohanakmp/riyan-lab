@@ -1202,7 +1202,7 @@ body{background:
       <b>Silver chart:</b> TradingView OANDA:XAGUSD<br>
       <b>BTC chart:</b> TradingView COINBASE:BTCUSD<br>
       <b>Signal OHLC:</b> Coinbase BTC/USD; metals use live derivatives when reachable or delayed futures reference history. Source, age and entry eligibility are shown across tabs<br>
-      <b>Live prices:</b> gold-api.com every 8s; Coinbase every 5s. Only provider-timed quotes younger than 30 seconds can authorize entries.<br>
+      <b>Live prices:</b> OKX gold/silver spot index every 4s; Coinbase every 5s. Only provider-timed quotes younger than 30 seconds can authorize entries.<br>
       <b>Fast timeframes (1m/5m):</b> completed provider history where loaded, with closed quote-sample candles as a fallback · <b>4h:</b> completed provider history, aggregated only with every source bar present<br>
       <b>Analysis news:</b> server-polled Google News RSS, with browser news services as fallbacks · <b>Econ calendar:</b> shared Forex Factory / Fair Economy schedule with provider backoff and a labelled saved-schedule view during outages. Calendar outages do not block technical entries; news risk remains unchecked. Direct news/calendar links remain available.
     </div></div>
@@ -1237,7 +1237,7 @@ body{background:
  </aside></div>
 </div>
 
-<div class="foot">Kalai Markets (KMR) · XAU · XAG · BTC · TradingView · Coinbase · Yahoo futures reference · gold-api.com</div>
+<div class="foot">Kalai Markets (KMR) · XAU · XAG · BTC · TradingView · Coinbase · Yahoo futures reference · OKX spot index</div>
 </div>
 <div id="themeSheet" style="display:none" class="sheet-ov" onclick="if(event.target===this)closeThemeSheet()">
   <div class="sheet">
@@ -2101,7 +2101,7 @@ async function fetchLiveCrypto(){
   btcQuoteBusy=true;
   try{
     const q=await BtcFeed.ticker(),sym='BTCUSD',p=q.price;
-    prev[sym]=prices[sym];prices[sym]=p;quoteAt[sym]=q.at;
+    prev[sym]=prices[sym];prices[sym]=p;quoteAt[sym]=q.at;lastQuoteAt[sym]=q.at;
     btcTicks.push({t:q.at,p});if(btcTicks.length>3000)btcTicks.splice(0,500);
     appendLiveTick(sym,p);checkOutcome(sym,p);cryptoOk=true;
     if(Date.now()-btcStatsAt>60000){
@@ -2114,12 +2114,12 @@ async function fetchLiveCrypto(){
   finally{btcQuoteBusy=false;}
 }
 let metalQuotePromise=null;
-// Next metal poll: the normal 8 s cadence, or ~1.5 s after the oldest fresh quote expires,
-// whichever is sooner. If the provider is a little late, retry every 2 s for up to 10 s,
-// then fall back to 8 s (weekends/outages never poll faster than before).
+// Next metal poll: every 4 s while quotes are live (the OKX index moves every second, so the
+// card tracks the market). If a quote just expired, retry every 2 s for up to 10 s, then fall
+// back to 8 s (weekends/outages never poll faster than before).
 function metalPollDelay(now){
-  const waits=['XAUUSD','XAGUSD'].map(sym=>{const ms=quoteAt[sym]?quoteAt[sym]+31500-now:-Infinity;return ms>0?ms:ms>-10000?2000:8000;});
-  return Math.max(2000,Math.min(8000,...waits));
+  const waits=['XAUUSD','XAGUSD'].map(sym=>{const ms=quoteAt[sym]?quoteAt[sym]+31500-now:-Infinity;return ms>0?Math.max(2000,Math.min(4000,ms)):ms>-10000?2000:8000;});
+  return Math.min(...waits);
 }
 function fetchLiveMetals(){
   if(metalQuotePromise)return metalQuotePromise;
@@ -2130,13 +2130,12 @@ async function performMetalQuotes(){
   await Promise.allSettled(['XAUUSD','XAGUSD'].map(async sym=>{
     let quoteResponse=false;
     try{
-      const code=sym==='XAUUSD'?'XAU':'XAG',response=await liveFetch('https://api.gold-api.com/price/'+code);
+      const code=sym==='XAUUSD'?'XAU':'XAG',response=await liveFetch(METAL_QUOTE_URL[sym]);
       if(!response.ok)throw Error('Metal quote HTTP '+response.status);
       quoteResponse=true;
-      const q=await response.json(),now=marketNow(),at=Date.parse(q?.updatedAt),p=q?.price;
-      if(q?.symbol!==code||(q.currency&&q.currency!=='USD')||!PaperMath.positive(p)||!Number.isFinite(at)||at>now||now-at>=30000)throw Error('Metal quote stale or invalid');
+      const now=marketNow(),{price:p,at}=parseMetalIndex(await response.json(),code,now);
       if(dayOpen[sym]===undefined)dayOpen[sym]=p;
-      prev[sym]=prices[sym];prices[sym]=p;quoteAt[sym]=at;
+      prev[sym]=prices[sym];prices[sym]=p;quoteAt[sym]=at;lastQuoteAt[sym]=at;
       const ticks=metalTicks[sym];if(ticks.at(-1)?.t!==at)ticks.push({t:at,p});if(ticks.length>3000)ticks.splice(0,500);
       appendLiveTick(sym,p);updateCard(sym,p,(p-dayOpen[sym])/dayOpen[sym]*100);checkOutcome(sym,p);
     }catch(e){
@@ -2147,6 +2146,17 @@ async function performMetalQuotes(){
     }
   }));
   metalsOk=freshQuote('XAUUSD')&&freshQuote('XAGUSD');
+}
+// 2026-11-30: live metal price = OKX spot index (XAU-USDT / XAG-USDT, a composite of spot venues,
+// updated about every second). gold-api.com was dropped: on 2026-11-30 it matched COMEX futures
+// (Yahoo GC=F) and sat about $22 (0.6%) above spot, so the card, the re-based candles
+// and every Auto/Low Profit level were that far from OANDA/MT5. Never re-base to a futures price.
+const METAL_QUOTE_URL={XAUUSD:'https://www.okx.com/api/v5/market/index-tickers?instId=XAU-USDT',XAGUSD:'https://www.okx.com/api/v5/market/index-tickers?instId=XAG-USDT'};
+function parseMetalIndex(q,code,now){
+  const d=q?.code==='0'&&Array.isArray(q.data)?q.data[0]:null,p=+d?.idxPx,at=+d?.ts;
+  // Up to 5 s of clock skew is tolerated (and clamped); a quote 30 s old is never current.
+  if(!d||d.instId!==code+'-USDT'||!PaperMath.positive(p)||!Number.isFinite(at)||at>now+5000||now-at>=30000)throw Error('Metal quote stale or invalid');
+  return{price:p,at:Math.min(at,now)};
 }
 async function bootstrapAll(){
   setSbar('⏳ Loading OHLC candles...');
@@ -6789,11 +6799,9 @@ async function bootApp(){
   setInterval(evwBackgroundNews,30*60e3);
   setInterval(()=>evwTick(false),30000);
   setTimeout(scalpLoop,2500);setInterval(scalpLoop,5000);
-  // gold-api publishes a new metal price every ~30 s and a quote counts as fresh for <30 s
-  // (unchanged gate). With a fixed 8 s poll the quote expired for up to 8 s each cycle,
-  // flashing "Fresh quote unavailable" on XAG/XAU. The next poll is now also pulled in to
-  // land just after the current quote would expire, so a published price is picked up
-  // straight away. The freshness gate itself is not relaxed.
+  // Metal quotes come from the OKX spot index (updates about every second). A quote counts
+  // as fresh for <30 s (unchanged gate); metalPollDelay polls every 4 s, retries faster right
+  // after a quote expires, and backs off to 8 s during a long outage.
   const metalLoop=async()=>{
     try{
       await fetchLiveMetals();

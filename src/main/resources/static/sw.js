@@ -1,4 +1,4 @@
-const CACHE='riyan-lab-v32-lead-agent';
+const CACHE='riyan-lab-v33-spot-index';
 const ASSETS=['/','/index.html','/manifest.json'];
 self.addEventListener('install',event=>{
   event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(ASSETS)).then(()=>self.skipWaiting()));

@@ -1,5 +1,5 @@
 'use strict';
-var quoteAt={};
+var quoteAt={},lastQuoteAt={}; // lastQuoteAt: provider time of the last accepted quote, kept after quoteAt expires (display only)
 var paperEngine={id:crypto.randomUUID(),user:null,until:0,leaseUntil:0,busy:false,lastCheck:0,reason:'Connecting to paper engine'};
 // Quote age is measured on the server's clock, so a phone clock that is minutes off cannot pause (or extend) the
 // 30 s gate. The offset comes from the paper lease reply (round-trip midpoint); it stays 0 until measured.
