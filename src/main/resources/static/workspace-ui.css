@@ -558,3 +558,10 @@ body:not(.today-view) .today-chart-bar{display:none}
 
 /* Wake word armed: a quiet green ring on the mic while “Hey Eagle” is listening for its name */
 [data-agent-mic].wake-on{border-color:#22c55e!important;box-shadow:0 0 0 2px rgba(34,197,94,.35)}
+
+/* Voice caption: what the mic heard, the question and the answer, or why voice failed */
+#agentCaption{position:fixed;z-index:70;left:50%;transform:translateX(-50%);top:calc(84px + env(safe-area-inset-top,0px));width:min(560px,calc(100vw - 24px));
+  padding:10px 14px;border-radius:12px;border:1px solid #22304a;background:#0b1730f2;color:#e8eefb;font:600 14px/1.4 Inter,system-ui,sans-serif;box-shadow:0 12px 30px rgba(0,0,0,.45)}
+#agentCaption[hidden]{display:none}
+#agentCaption.ag-cap-live{border-color:#b91c1c;color:#fecaca}#agentCaption.ag-cap-you{border-color:#3b82f6}
+#agentCaption.ag-cap-ans{border-color:#22c55e;color:#dcfce7}#agentCaption.ag-cap-err{border-color:#f59e0b;color:#fde68a}

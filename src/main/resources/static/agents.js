@@ -257,16 +257,39 @@
     wakeOn=false;setMic();const n=document.getElementById('agentMicNote');if(n){n.hidden=false;n.textContent=MIC_HELP;}
     if(!silent)toast(MIC_HELP);
   }
+  // Live caption under the header: shows what the mic hears, the question and the answer, or why it failed.
+  const ERR={'no-speech':'I did not hear anything. Speak right after the beep, close to the mic.','audio-capture':'No microphone found, or another app is using it.',
+    network:'Chrome could not reach its speech service. Voice needs internet; check the connection and try again.','language-not-supported':'Indian English voice input is not available in this browser.',
+    aborted:'','service-not-allowed':MIC_HELP,'not-allowed':MIC_HELP};
+  let capTimer=0;
+  function caption(text,kind='info',ms=6000){
+    let c=document.getElementById('agentCaption');
+    if(!c){c=document.createElement('div');c.id='agentCaption';c.setAttribute('role','status');c.setAttribute('aria-live','polite');document.body.append(c);}
+    clearTimeout(capTimer);if(!text){c.hidden=true;return;}
+    c.hidden=false;c.className='ag-cap ag-cap-'+kind;c.textContent=text;if(ms)capTimer=setTimeout(()=>{c.hidden=true;},ms);
+  }
+  function voiceError(code,silent){
+    if(code==='not-allowed'||code==='service-not-allowed'){micBlocked(silent);caption(silent?'':MIC_HELP,'err',12000);return;}
+    const m=ERR[code]??('Voice input failed ('+code+').');if(m&&!silent)caption(m,'err',8000);
+  }
+  async function voiceAsk(q){caption('You: '+q,'you',0);const reply=await ask(q,true);caption('Atlas: '+reply,'ans',9000);}
   function listen(){
     if(!micSupported()){toast('Voice input is not supported in this browser. Type your question instead.');return;}
     if(listening){try{recog?.stop();}catch(e){}return;}
-    stopSpeaking();wakeStop();
-    const R=root.SpeechRecognition||root.webkitSpeechRecognition;recog=new R();recog.lang='en-IN';recog.interimResults=false;recog.maxAlternatives=1;
-    listening=true;setMic();
-    recog.onresult=e=>{const t=e.results?.[0]?.[0]?.transcript||'';if(t)ask(t,true);};
-    recog.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed')micBlocked(false);};
-    recog.onend=()=>{listening=false;setMic();setTimeout(wakeStart,400);};
-    try{recog.start();}catch(e){listening=false;setMic();}
+    stopSpeaking();
+    // With "Hey Eagle" running, reuse that microphone session: a second recognizer would fight it for the mic.
+    if(wake&&wakeOn){arm();return;}
+    const R=root.SpeechRecognition||root.webkitSpeechRecognition;recog=new R();recog.lang='en-IN';recog.interimResults=true;recog.continuous=false;recog.maxAlternatives=1;
+    listening=true;setMic();caption('Listening… ask e.g. “gold price”','live',0);
+    let said='',done=false,failed=false;
+    const finish=()=>{if(done)return;done=true;const q=said.trim();if(q)voiceAsk(q);};
+    recog.onresult=e=>{let fin='',interim='';for(let i=e.resultIndex;i<e.results.length;i++){const t=e.results[i][0]?.transcript||'';if(e.results[i].isFinal)fin+=t;else interim+=t;}
+      if(fin){said=fin;finish();try{recog.stop();}catch(x){}}else if(interim){said=interim;caption('Heard: '+interim,'live',0);}};
+    recog.onerror=e=>{failed=e.error!=='aborted';voiceError(e.error,false);};
+    recog.onend=()=>{listening=false;setMic();if(!done&&said.trim())finish();else if(!done&&!failed)caption('I did not hear a question. Tap the mic and try again.','err',5000);clearTimeout(cap);setTimeout(()=>wakeStart(true),400);};
+    // Never leave the button red: stop after 12 s; use what was heard if the browser never marks it final.
+    const cap=setTimeout(()=>{if(listening){try{recog.stop();}catch(x){}}},12000);
+    try{recog.start();}catch(e){listening=false;setMic();caption('Could not start the microphone. Try again.','err',6000);}
   }
 
   // ── Wake word: "Hey Eagle" / "Eagle, listen" / "Eagle, gold price" ─────
@@ -283,13 +306,13 @@
       for(let i=e.resultIndex;i<e.results.length;i++){
         const res=e.results[i],text=res[0]?.transcript||'',fin=res.isFinal,key=i+':'+e.timeStamp;
         if(i<=handled)continue;
-        if(Date.now()<armedUntil){if(fin&&text.trim()){handled=i;armedUntil=0;const w=wakeParse(text);const q=w?w.rest:text.trim();if(q.length>1)ask(q,true);else arm();}continue;}
+        if(Date.now()<armedUntil){if(text.trim())caption('Heard: '+text,'live',0);if(fin&&text.trim()){handled=i;armedUntil=0;const w=wakeParse(text);const q=w?w.rest:text.trim();if(q.length>1)voiceAsk(q);else arm();}continue;}
         const w=wakeParse(text);if(!w)continue;
-        if(fin){handled=i;if(w.rest.length>2){armedUntil=0;ask(w.rest,true);}else arm();}
-        else if(!armedUntil)setMic(true);// heard "eagle", waiting for the rest of the sentence
+        if(fin){handled=i;if(w.rest.length>2){armedUntil=0;voiceAsk(w.rest);}else arm();}
+        else{setMic(true);caption('Heard: '+text,'live',0);}// heard "eagle", waiting for the rest of the sentence
       }
     };
-    r.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){prefs.wake=false;syncWakeToggle();micBlocked(silent);}};
+    r.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){prefs.wake=false;syncWakeToggle();}if(e.error!=='no-speech'&&e.error!=='aborted')voiceError(e.error,silent&&e.error!=='network');};
     r.onend=()=>{wake=null;handled=-1;
       quickEnds=Date.now()-lastStart<1500?quickEnds+1:0;
       if(quickEnds>=5){wakeOn=false;setMic();toast('Hey Eagle stopped: the browser keeps closing the microphone. Tap the mic to talk.');return;}
@@ -297,7 +320,7 @@
     // Result indexes restart at 0 for every new session, so forget the last session's position.
     try{handled=-1;wake=r;wakeOn=true;lastStart=Date.now();r.start();setMic();}catch(e){wake=null;wakeOn=false;setMic();}
   }
-  function arm(){armedUntil=Date.now()+8000;setMic(true);toast('Eagle is listening…');setTimeout(()=>{if(armedUntil&&Date.now()>=armedUntil){armedUntil=0;setMic();}},8200);}
+  function arm(){armedUntil=Date.now()+8000;setMic(true);caption('Eagle is listening… ask your question','live',0);setTimeout(()=>{if(armedUntil&&Date.now()>=armedUntil){armedUntil=0;setMic();caption('I did not catch a question. Say “Hey Eagle” again.','err',5000);}},8200);}
   function wakeStop(){const r=wake;wake=null;armedUntil=0;if(r){r.onend=null;try{r.abort();}catch(e){}}wakeOn=false;setMic();}
   function syncWakeToggle(){const t=document.getElementById('agentWakeToggle');if(t)t.checked=prefs.wake;}
   async function speakQuiet(text){paused=true;wakeStop();try{await speak(text);}finally{paused=false;if(prefs.wake)setTimeout(()=>wakeStart(true),300);}}
@@ -355,5 +378,5 @@
     if(g('currentUser')){if(document.getElementById('tag')?.style.display==='block')open();maybeRollCall();setTimeout(()=>wakeStart(true),1500);}
   }
   if(typeof document!=='undefined'){if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',wire);else wire();}
-  root.KmrAgents={AGENTS,reports,tasks,planSummary,assetState,todayPnl,lead:()=>server.lead,answer,ask,rollCall,maybeRollCall,open,render,listen,log,speak:speakQuiet,stopSpeaking,wakeStart,wakeStop,wakeParse,refresh:refreshServer,prefs,STATE_LABEL,_test:{assetState,refreshServer,server}};
+  root.KmrAgents={AGENTS,reports,tasks,planSummary,assetState,todayPnl,lead:()=>server.lead,answer,ask,rollCall,maybeRollCall,open,render,listen,log,caption,speak:speakQuiet,stopSpeaking,wakeStart,wakeStop,wakeParse,refresh:refreshServer,prefs,STATE_LABEL,_test:{assetState,refreshServer,server}};
 })(typeof window==='undefined'?globalThis:window);
