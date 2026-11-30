@@ -565,3 +565,8 @@ body:not(.today-view) .today-chart-bar{display:none}
 #agentCaption[hidden]{display:none}
 #agentCaption.ag-cap-live{border-color:#b91c1c;color:#fecaca}#agentCaption.ag-cap-you{border-color:#3b82f6}
 #agentCaption.ag-cap-ans{border-color:#22c55e;color:#dcfce7}#agentCaption.ag-cap-err{border-color:#f59e0b;color:#fde68a}
+
+/* Mic test: live input level and verdict */
+.ag-mictest{margin:10px 0 4px}.ag-mictest #agentMicTest{margin-top:8px}
+.ag-meter{height:10px;border-radius:999px;background:#13223d;overflow:hidden;border:1px solid #22304a}
+.ag-meter i{display:block;height:100%;width:0;background:linear-gradient(90deg,#22c55e,#facc15,#ef4444);transition:width .08s linear}
