@@ -272,6 +272,31 @@
     if(code==='not-allowed'||code==='service-not-allowed'){micBlocked(silent);caption(silent?'':MIC_HELP,'err',12000);return;}
     const m=ERR[code]??('Voice input failed ('+code+').');if(m&&!silent)caption(m,'err',8000);
   }
+  // Mic test: which microphone Chrome uses and whether any sound reaches it. "no-speech" from the speech service
+  // usually means Chrome gets silence: a muted or wrong input device (the browser can't pick the device for speech).
+  let testing=false;
+  async function micTest(ms=5000,auto=false){
+    const out=document.getElementById('agentMicTest'),bar=document.getElementById('agentMicLevel'),txt=document.getElementById('agentMicVerdict');
+    if(testing||!navigator.mediaDevices?.getUserMedia)return null;testing=true;
+    if(out)out.hidden=false;if(txt)txt.textContent=auto?'Checking your microphone…':'Speak now: say “testing one two three”…';
+    let stream,ac;
+    try{
+      stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+      const track=stream.getAudioTracks()[0],label=track?.label||'default microphone';
+      ac=new (root.AudioContext||root.webkitAudioContext)();const src=ac.createMediaStreamSource(stream),an=ac.createAnalyser();an.fftSize=1024;src.connect(an);
+      const buf=new Float32Array(an.fftSize);let peak=0;const t0=Date.now();
+      await new Promise(res=>{const tick=()=>{an.getFloatTimeDomainData(buf);let sum=0;for(const v of buf)sum+=v*v;const rms=Math.sqrt(sum/buf.length);peak=Math.max(peak,rms);
+        if(bar)bar.style.width=Math.min(100,Math.round(rms*400))+'%';if(Date.now()-t0<ms)requestAnimationFrame(tick);else res();};tick();});
+      const muted=track?.muted||track?.readyState!=='live';
+      let others=[];try{others=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput'&&d.label&&d.label!==label&&d.deviceId!=='default'&&d.deviceId!=='communications').map(d=>d.label);}catch(e){}
+      const silent=muted||peak<0.008;
+      const verdict=silent?'No sound reaches Chrome from “'+label+'”. It is muted or it is the wrong microphone. Click the mic icon in the address bar, then Manage, and choose your microphone'+(others.length?' (other mics found: '+others.slice(0,3).join(', ')+')':'')+'. Also check the mute switch and Windows Settings, Sound, Input.'
+        :'Your microphone works (“'+label+'”). If Chrome still hears nothing, speak a full sentence right after tapping, and check the internet connection (Chrome voice uses Google’s service).';
+      if(txt)txt.textContent=verdict;return {label,peak,silent,verdict};
+    }catch(e){const v=e?.name==='NotAllowedError'?MIC_HELP:e?.name==='NotFoundError'?'No microphone is connected.':'Microphone test failed: '+(e?.message||e);if(txt)txt.textContent=v;return {error:v,silent:true,verdict:v};}
+    finally{try{stream?.getTracks().forEach(t=>t.stop());}catch(e){}try{ac?.close();}catch(e){}if(bar)bar.style.width='0%';testing=false;}
+  }
+  async function noSpeechHelp(){const r=await micTest(2500,true);if(r?.verdict)caption(r.verdict,'err',15000);}
   async function voiceAsk(q){caption('You: '+q,'you',0);const reply=await ask(q,true);caption('Atlas: '+reply,'ans',9000);}
   function listen(){
     if(!micSupported()){toast('Voice input is not supported in this browser. Type your question instead.');return;}
@@ -281,12 +306,12 @@
     if(wake&&wakeOn){arm();return;}
     const R=root.SpeechRecognition||root.webkitSpeechRecognition;recog=new R();recog.lang='en-IN';recog.interimResults=true;recog.continuous=false;recog.maxAlternatives=1;
     listening=true;setMic();caption('Listening… ask e.g. “gold price”','live',0);
-    let said='',done=false,failed=false;
+    let said='',done=false,failed=false,noSpeech=false;
     const finish=()=>{if(done)return;done=true;const q=said.trim();if(q)voiceAsk(q);};
     recog.onresult=e=>{let fin='',interim='';for(let i=e.resultIndex;i<e.results.length;i++){const t=e.results[i][0]?.transcript||'';if(e.results[i].isFinal)fin+=t;else interim+=t;}
       if(fin){said=fin;finish();try{recog.stop();}catch(x){}}else if(interim){said=interim;caption('Heard: '+interim,'live',0);}};
-    recog.onerror=e=>{failed=e.error!=='aborted';voiceError(e.error,false);};
-    recog.onend=()=>{listening=false;setMic();if(!done&&said.trim())finish();else if(!done&&!failed)caption('I did not hear a question. Tap the mic and try again.','err',5000);clearTimeout(cap);setTimeout(()=>wakeStart(true),400);};
+    recog.onerror=e=>{failed=e.error!=='aborted';if(e.error==='no-speech')noSpeech=true;else voiceError(e.error,false);};
+    recog.onend=()=>{listening=false;setMic();if(!done&&said.trim())finish();else if(!done&&(noSpeech||!failed)){caption('I heard nothing. Checking your microphone…','err',0);setTimeout(noSpeechHelp,300);}clearTimeout(cap);setTimeout(()=>wakeStart(true),400);};
     // Never leave the button red: stop after 12 s; use what was heard if the browser never marks it final.
     const cap=setTimeout(()=>{if(listening){try{recog.stop();}catch(x){}}},12000);
     try{recog.start();}catch(e){listening=false;setMic();caption('Could not start the microphone. Try again.','err',6000);}
@@ -296,13 +321,13 @@
   // Browsers only hear while this page is open and visible with mic permission; nothing listens when the app is closed.
   // Recognition pauses while an answer is spoken, so the app does not hear itself.
   const WAKE=/\b(?:hey|hi|ok|okay|hello)?[\s,]*(?:eagle|eagles|egle|iegle)\b[\s,.!?]*(?:(?:please\s+)?listen\b[\s,.!?]*)?(.*)$/i;
-  let wake=null,wakeOn=false,armedUntil=0,handled=-1,quickEnds=0,lastStart=0,paused=false;
+  let heardAny=false,wake=null,wakeOn=false,armedUntil=0,handled=-1,quickEnds=0,lastStart=0,paused=false;
   function wakeWanted(){return prefs.wake&&micSupported()&&!document.hidden&&!listening&&!paused&&!rolling&&!!g('currentUser');}
   function wakeParse(text){const m=WAKE.exec(String(text||''));return m?{rest:m[1].trim()}:null;}
   function wakeStart(silent=true){
     if(wake||!wakeWanted())return;
     const R=root.SpeechRecognition||root.webkitSpeechRecognition;const r=new R();r.lang='en-IN';r.continuous=true;r.interimResults=true;r.maxAlternatives=1;
-    r.onresult=e=>{
+    r.onresult=e=>{heardAny=true;
       for(let i=e.resultIndex;i<e.results.length;i++){
         const res=e.results[i],text=res[0]?.transcript||'',fin=res.isFinal,key=i+':'+e.timeStamp;
         if(i<=handled)continue;
@@ -320,7 +345,7 @@
     // Result indexes restart at 0 for every new session, so forget the last session's position.
     try{handled=-1;wake=r;wakeOn=true;lastStart=Date.now();r.start();setMic();}catch(e){wake=null;wakeOn=false;setMic();}
   }
-  function arm(){armedUntil=Date.now()+8000;setMic(true);caption('Eagle is listening… ask your question','live',0);setTimeout(()=>{if(armedUntil&&Date.now()>=armedUntil){armedUntil=0;setMic();caption('I did not catch a question. Say “Hey Eagle” again.','err',5000);}},8200);}
+  function arm(){heardAny=false;armedUntil=Date.now()+8000;setMic(true);caption('Eagle is listening… ask your question','live',0);setTimeout(()=>{if(armedUntil&&Date.now()>=armedUntil){armedUntil=0;setMic();caption('I did not catch a question. Say “Hey Eagle” again.','err',5000);if(!heardAny)setTimeout(()=>{wakeStop();noSpeechHelp().finally(()=>setTimeout(()=>wakeStart(true),500));},300);}},8200);}
   function wakeStop(){const r=wake;wake=null;armedUntil=0;if(r){r.onend=null;try{r.abort();}catch(e){}}wakeOn=false;setMic();}
   function syncWakeToggle(){const t=document.getElementById('agentWakeToggle');if(t)t.checked=prefs.wake;}
   async function speakQuiet(text){paused=true;wakeStop();try{await speak(text);}finally{paused=false;if(prefs.wake)setTimeout(()=>wakeStart(true),300);}}
@@ -368,6 +393,7 @@
     if(form&&!form.dataset.wired){form.dataset.wired='1';form.addEventListener('submit',e=>{e.preventDefault();const i=document.getElementById('agentAsk');const t=i.value.trim();if(t){i.value='';ask(t);}});}
     document.getElementById('agentVoiceToggle')?.addEventListener('change',e=>{prefs.voice=e.target.checked;if(!e.target.checked)stopSpeaking();});
     document.getElementById('agentRollToggle')?.addEventListener('change',e=>{prefs.rollcall=e.target.checked;});
+    document.getElementById('agentMicTestBtn')?.addEventListener('click',()=>{const w=!!wake;wakeStop();micTest(5000,false).finally(()=>{if(w)setTimeout(()=>wakeStart(true),500);});});
     document.getElementById('agentWakeToggle')?.addEventListener('change',e=>{prefs.wake=e.target.checked;if(e.target.checked){if(!micSupported()){toast('Voice input is not supported in this browser.');prefs.wake=false;e.target.checked=false;return;}wakeStart(false);toast('Say “Hey Eagle” and then your question.');}else wakeStop();});
     document.addEventListener('visibilitychange',()=>{if(document.hidden)wakeStop();else setTimeout(()=>wakeStart(true),500);});
     document.querySelectorAll('[data-agent-mic]').forEach(b=>b.addEventListener('click',listen));
@@ -378,5 +404,5 @@
     if(g('currentUser')){if(document.getElementById('tag')?.style.display==='block')open();maybeRollCall();setTimeout(()=>wakeStart(true),1500);}
   }
   if(typeof document!=='undefined'){if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',wire);else wire();}
-  root.KmrAgents={AGENTS,reports,tasks,planSummary,assetState,todayPnl,lead:()=>server.lead,answer,ask,rollCall,maybeRollCall,open,render,listen,log,caption,speak:speakQuiet,stopSpeaking,wakeStart,wakeStop,wakeParse,refresh:refreshServer,prefs,STATE_LABEL,_test:{assetState,refreshServer,server}};
+  root.KmrAgents={AGENTS,reports,tasks,planSummary,assetState,todayPnl,lead:()=>server.lead,answer,ask,rollCall,maybeRollCall,open,render,listen,log,caption,micTest,speak:speakQuiet,stopSpeaking,wakeStart,wakeStop,wakeParse,refresh:refreshServer,prefs,STATE_LABEL,_test:{assetState,refreshServer,server}};
 })(typeof window==='undefined'?globalThis:window);
