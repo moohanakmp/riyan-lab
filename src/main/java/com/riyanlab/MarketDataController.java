@@ -47,16 +47,18 @@ public class MarketDataController {
             if("www.okx.com".equals(u.getHost())){
                 // Spot index (gold/silver live price): exactly one fixed instrument, nothing else.
                 if("/api/v5/market/index-tickers".equals(u.getPath())&&Set.of("instId=XAU-USD","instId=XAG-USD").contains(String.valueOf(u.getQuery())))return u;
-                if(!"/api/v5/market/candles".equals(u.getPath())||u.getQuery()==null)throw new IllegalArgumentException();
+                // Spot index candles (USD gold/silver, as on the broker chart) or the USDT perp candles.
+                boolean index="/api/v5/market/index-candles".equals(u.getPath());
+                if(!index&&!"/api/v5/market/candles".equals(u.getPath())||u.getQuery()==null)throw new IllegalArgumentException();
                 Map<String,String> q=new HashMap<>();
                 for(String item:u.getQuery().split("&")){
                     String[] kv=item.split("=",-1);
                     if(kv.length!=2||q.put(kv[0],kv[1])!=null)throw new IllegalArgumentException();
                 }
                 if(!Set.of("instId","bar","limit","after").containsAll(q.keySet())||
-                   !Set.of("XAU-USDT-SWAP","XAG-USDT-SWAP").contains(q.get("instId"))||
+                   !Set.of(index?"XAU-USD":"XAU-USDT-SWAP",index?"XAG-USD":"XAG-USDT-SWAP").contains(q.get("instId"))||
                    !Set.of("1m","5m","15m","30m","1H","4H","1Dutc").contains(q.get("bar"))||
-                   !"300".equals(q.get("limit")))throw new IllegalArgumentException();
+                   !(index?"100":"300").equals(q.get("limit")))throw new IllegalArgumentException();
                 if(q.containsKey("after")){
                     long after=Long.parseLong(q.get("after"));
                     if(after<=0||after>System.currentTimeMillis()+60000)throw new IllegalArgumentException();

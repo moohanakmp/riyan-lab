@@ -41,8 +41,9 @@
   function divergence(bars,r,i){
     const ext=(from,to,lo)=>{let best=-1;for(let k=from;k<=to;k++)if(best<0||(lo?bars[k].l<bars[best].l:bars[k].h>bars[best].h))best=k;return best;};
     const nl=ext(i-4,i,true),ol=ext(i-30,i-5,true),nh=ext(i-4,i,false),oh=ext(i-30,i-5,false);
-    if(bars[nl].l<bars[ol].l&&r[nl]>r[ol]+2)return 1;
-    if(bars[nh].h>bars[oh].h&&r[nh]<r[oh]-2)return -1;
+    // Only a divergence out of a real extreme counts (earlier low oversold / earlier high overbought).
+    if(bars[nl].l<bars[ol].l&&r[ol]<30&&r[nl]>r[ol]+2)return 1;
+    if(bars[nh].h>bars[oh].h&&r[oh]>70&&r[nh]<r[oh]-2)return -1;
     return 0;
   }
   function side(price,cloud){return price>cloud.top?1:price<cloud.bottom?-1:0;}
@@ -78,10 +79,18 @@
     const dayStart=Math.floor(bars[i].t/86400000)*86400000;let dayHigh=-Infinity,dayLow=Infinity;
     for(let k=i;k>=0&&bars[k].t>=dayStart;k--){if(bars[k].h>dayHigh)dayHigh=bars[k].h;if(bars[k].l<dayLow)dayLow=bars[k].l;}
     let swingHigh=-Infinity,swingLow=Infinity;for(let k=i;k>i-12;k--){swingHigh=Math.max(swingHigh,bars[k].h);swingLow=Math.min(swingLow,bars[k].l);}
+    // Swing pivots (2 bars each side) over the last 100 closed bars, newest first: used as targets.
+    const pivLows=[],pivHighs=[];
+    for(let k=i-2;k>=Math.max(2,i-100);k--){
+      const b=bars[k];
+      if(b.l<bars[k-1].l&&b.l<bars[k-2].l&&b.l<=bars[k+1].l&&b.l<=bars[k+2].l)pivLows.push(b.l);
+      if(b.h>bars[k-1].h&&b.h>bars[k-2].h&&b.h>=bars[k+1].h&&b.h>=bars[k+2].h)pivHighs.push(b.h);
+    }
     const trend=priceCloud>0&&score>=4?'STRONG BULL':priceCloud>0&&score>=2?'BULL':priceCloud<0&&score<=-4?'STRONG BEAR':priceCloud<0&&score<=-2?'BEAR':'NEUTRAL';
     return {ok:true,close,t:bars[i].t,ms:bars[i].ms,tenkan:L.tenkan,kijun:L.kijun,spanA:L.spanA,spanB:L.spanB,cloud,priceCloud,
       checks,score,trend,cross,breakout,kijunFlat:Math.abs(L.kijun-k5)<1e-9,thickness:cloud.top-cloud.bottom,
-      recent:bars.slice(-20).map(k=>({t:k.t,ms:k.ms,h:k.h,l:k.l})),rsi,atr:atr(bars,i),divergence:divergence(bars,rsiArr,i),dayHigh,dayLow,swingHigh,swingLow};
+      recent:bars.slice(-20).map(k=>({t:k.t,ms:k.ms,h:k.h,l:k.l})),rsi,atr:atr(bars,i),divergence:divergence(bars,rsiArr,i),dayHigh,dayLow,swingHigh,swingLow,pivLows,pivHighs,
+      rsiMin8:Math.min(...rsiArr.slice(-8)),rsiMax8:Math.max(...rsiArr.slice(-8))};
   }
 
   const bull=f=>f&&f.ok&&f.priceCloud>0&&f.score>=2,bear=f=>f&&f.ok&&f.priceCloud<0&&f.score<=-2;
@@ -118,51 +127,96 @@
     if(d===0)return {...out,call:'WAIT',lean:0,scenarios:[],reason:h1.priceCloud===0?'1H price is inside the cloud: no big-picture direction. Wait for a 1H close outside the cloud.':
       '1H is '+(h1.priceCloud>0?'above':'below')+' the cloud but its Tenkan/Kijun/Chikou disagree (H1 NEUTRAL). Wait for H1 to line up.'};
     const up=d>0,trendName=up?'BUY':'SELL',counterName=up?'SELL':'BUY';
-    const extreme=f=>Number.isFinite(f.rsi)&&(up?f.rsi>70:f.rsi<30);
+    // 28/72 (not 30/70): RSI sitting right at 30 after a fresh break stayed a SELL bias in the chat (Dec 1).
+    const extreme=f=>Number.isFinite(f.rsi)&&(up?f.rsi>72:f.rsi<28);
     const dayEdge=up?day.hi:day.lo;
     const nearEdge=Number.isFinite(dayEdge)&&atr15>0&&Math.abs(price-dayEdge)<=0.5*atr15;
     const exhausted=[h1,m15,m5].filter(extreme).length>=2||(extreme(m5)&&nearEdge);
-    const plan=(dir,entry,stop,label,when)=>{
+    // Targets are the next swing lows (SELL) / highs (BUY) on M5, M15 and H1, the day low/high and the
+    // M5/M15/H1 Kijun/Tenkan lines,
+    // at least 1R away (the chat's first targets were 1.2–3.5R) and spaced half a 15m ATR apart; R multiples fill any gap.
+    const targets=(dir,entry,risk)=>{
+      const pool=[...m5[dir<0?'pivLows':'pivHighs'],...m15[dir<0?'pivLows':'pivHighs'],...h1[dir<0?'pivLows':'pivHighs'],dir<0?day.lo:day.hi,
+        m5.kijun,m15.tenkan,m15.kijun,h1.tenkan,h1.kijun]
+        .filter(v=>Number.isFinite(v)&&(entry-v)*-dir>=risk).sort((a,b)=>(a-b)*dir);
+      const out=[];for(const v of pool)if(!out.length||Math.abs(v-out[out.length-1])>=0.5*atr15)out.push(v);
+      for(let k=1;out.length<3;k++){const v=entry+dir*k*risk;if(!out.length||(v-out[out.length-1])*dir>=0.5*atr15)out.push(v);}
+      return out.slice(0,3);
+    };
+    const plan=(dir,entry,stop,label,when,extra)=>{
       if(!Number.isFinite(entry)||!Number.isFinite(stop)||(dir>0?stop>=entry:stop<=entry))return null;
       // A stop closer than half a 15m ATR is inside normal noise: widen it to that minimum.
       if(Math.abs(entry-stop)<0.5*atr15)stop=entry-dir*0.5*atr15;
       const risk=Math.abs(entry-stop);
       if(!(risk>0))return null;
       const far=atr15>0&&Math.abs(entry-price)>3*atr15;
-      return {dir,side:dir>0?'BUY':'SELL',label:label+(far?' (far from price)':''),when,entry,stop,tp1:entry+dir*risk,tp2:entry+dir*2*risk};
+      const tps=targets(dir,entry,risk);
+      return {dir,side:dir>0?'BUY':'SELL',label:label+(far?' (far from price)':''),when,entry,stop,tps,tp1:tps[0],tp2:tps[1],...(extra||{})};
     };
+    // Ichimoku lines on the far side of price, nearest first (dir>0: below price, dir<0: above).
+    const linesBeyond=(dir,cands)=>cands.filter(v=>Number.isFinite(v)&&(price-v)*dir>0.1*atr5).sort((x,y)=>(y-x)*dir);
+    const zoneOf=(dir,cands)=>{const l=linesBeyond(dir,cands);if(!l.length)return null;const near=l[0];return [near,l.filter(v=>Math.abs(v-near)<=atr15).at(-1)];};
+    // Counter-trend scalps keep a tight stop: beyond the recent swing, but between 0.5 and 1 x ATR15.
+    const tightStop=(dir,entry,swing)=>{const raw=Math.abs(entry-(swing-dir*0.3*atr5));return entry-dir*Math.min(Math.max(raw,0.5*atr15),atr15);};
     const stretched=[['H1',h1],['M5',m5]].filter(([,f])=>Number.isFinite(f.rsi)&&(up?f.rsi>65:f.rsi<35)).map(x=>x[0]);
     const warn=stretched.length?' RSI is stretched on '+stretched.join(' and ')+': avoid over-leveraging.':'';
     const swingEdge=up?m5.swingHigh:m5.swingLow;
     if(exhausted){
-      const a=plan(-d,price,swingEdge+d*0.3*atr5,'Scenario A — '+counterName+' bounce scalp only','Only if M1 holds '+(up?'below the day high':'above the day low')+' and M1 RSI turns back '+(up?'below 70':'above 30')+'. Micro scalp, not a trend reversal.');
+      const a=plan(-d,price,tightStop(-d,price,swingEdge),'Scenario A — '+counterName+' bounce scalp only','Only if M1 holds '+(up?'below the day high':'above the day low')+' and M1 RSI turns back '+(up?'below 70':'above 30')+'. Micro scalp, not a trend reversal.');
       const b=plan(d,dayEdge,dayEdge-d*atr15,'Scenario B — continue '+trendName+' (wait)','Only after an M5 candle closes '+(up?'above the day high':'below the day low')+'.');
       return {...out,call:'DO NOT '+trendName,lean:d,scenarios:[a,b].filter(Boolean),
         reason:'H1 is '+(up?'bullish':'bearish')+' but RSI is '+(up?'overbought':'oversold')+' on '+[['H1',h1],['M15',m15],['M5',m5]].filter(x=>extreme(x[1])).map(x=>x[0]).join(', ')+(nearEdge?' near the day '+(up?'high':'low'):'')+'. A bounce is likely before the next leg: don\'t chase here.'};
     }
     const div=[m15,m5].some(f=>f.divergence===-d);
-    const lowerAgainst=sgn(m5.score)===-d&&sgn(m1.score)===-d;
+    // M5 and M1 turning only counts once M5 has left its cloud on the trend side (chat check 1:
+    // "weak bounce, not a confirmed reversal" stayed a SELL bias).
+    const lowerAgainst=sgn(m5.score)===-d&&sgn(m1.score)===-d&&m5.priceCloud!==d;
     const m30Against=m30.priceCloud===-d;
-    if(div||lowerAgainst||m30Against){
-      const pull=up?Math.max(m5.kijun,m5.tenkan):Math.min(m5.kijun,m5.tenkan);
-      const aEntry=(up?pull<price:pull>price)?price:pull;
-      const a=plan(-d,aEntry,swingEdge+d*0.3*atr5,'Scenario A — '+counterName+' the pullback',(up?'Wait for M1 RSI to recover to 45–50, then ':'Wait for M1 RSI to cool back to 50–55, then ')+counterName+' near the 5m Tenkan/Kijun.');
-      const fade=up?Math.min(m15.kijun,m15.cloud.top):Math.max(m15.kijun,m15.cloud.bottom);
-      const bEntry=(up?fade<price:fade>price)?fade:price;
-      const b=plan(d,bEntry,bEntry-d*0.5*atr15,'Scenario B — '+trendName+' the rejection (risky)','Only if price fails at the 15m Kijun/cloud and M5 RSI rolls back '+(up?'up':'down')+'. Against the short-term move.');
-      const why=[div?(up?'bearish':'bullish')+' RSI divergence on '+[['M15',m15],['M5',m5]].filter(x=>x[1].divergence===-d).map(x=>x[0]).join('/'):'',lowerAgainst?'M5 and M1 have turned '+(up?'down':'up'):'',m30Against?'30m is on the other side of its cloud':''].filter(Boolean).join('; ');
-      return {...out,call:'CAUTION',lean:d,scenarios:[a,b].filter(Boolean),reason:'H1 is '+(up?'bullish':'bearish')+' but a '+(up?'pullback':'bounce')+' is active: '+why+'.'+warn};
+    // Chat check 3: after M15 RSI hit an extreme (<20 / >80), price bounced more than 2.5 x ATR15 off the day edge.
+    const bounce=Number.isFinite(dayEdge)&&atr15>0&&(price-dayEdge)*-d>2.5*atr15&&(up?m15.rsiMax8>80:m15.rsiMin8<20);
+    // A divergence is only a warning (chat check 1 stayed a SELL bias on a weak bounce); the active
+    // bounce of chat check 3 is caught by the 'bounce' rule below.
+    const divNote=div?' '+(up?'Bearish':'Bullish')+' RSI divergence on '+[['M15',m15],['M5',m5]].filter(x=>x[1].divergence===-d).map(x=>x[0]).join('/')+': a '+(up?'pullback':'bounce')+' may come, keep size small.':'';
+    if(lowerAgainst||m30Against||bounce){
+      const az=zoneOf(-d,[m1.tenkan,m1.kijun,m5.tenkan,m5.kijun]);
+      const aEntry=az?az[0]:price;
+      const a=plan(-d,aEntry,tightStop(-d,aEntry,az?az[1]:swingEdge),'Scenario A — '+counterName+' the pullback',(up?'Wait for M1 RSI to recover to 45–50, then ':'Wait for M1 RSI to cool back to 50–55, then ')+counterName+' near the 5m Tenkan/Kijun.');
+      const bz=zoneOf(d,[m5.kijun,up?m5.cloud.top:m5.cloud.bottom,m15.tenkan,m15.kijun,up?m5.swingLow:m5.swingHigh]);
+      const b=bz&&plan(d,bz[0],bz[1]-d*0.6*atr15,'Scenario B — '+trendName+' the rejection (risky)','Only if price fails at this resistance and M5 RSI rolls back '+(up?'up':'down')+'. Against the short-term move.',{zone:bz});
+      const why=[lowerAgainst?'M5 and M1 have turned '+(up?'down':'up'):'',bounce?'price has '+(up?'dropped':'bounced')+' more than 2.5 ATR off the day '+(up?'high':'low')+' after M15 RSI was extreme':'',m30Against?'30m is on the other side of its cloud':''].filter(Boolean).join('; ');
+      return {...out,call:'CAUTION',lean:d,scenarios:[a,b].filter(Boolean),reason:'H1 is '+(up?'bullish':'bearish')+' but a '+(up?'pullback':'bounce')+' is active: '+why+'.'+divNote+warn};
     }
     const m5With=m5.priceCloud===d||sgn(m5.score)===d;
     if(m5With&&!(up?bear(m15):bull(m15))){
-      const level=up?Math.min(price,m5.kijun):Math.max(price,m5.kijun);
-      const swing=up?m5.swingLow:m5.swingHigh;
-      const stop=swing-d*0.2*atr5;
-      const why='Wait for an M1 rejection candle at '+(up?'support':'resistance')+'. An M5 close beyond the stop invalidates the idea.';
-      const p=plan(d,level,stop,'Entry on M1 rejection',why)||plan(d,price,stop,'Entry on M1 rejection',why);
-      if(!p)return {...out,call:'WAIT',lean:d,scenarios:[],reason:'H1 and M5 agree but price is already beyond the recent M5 swing: no clean stop. Wait for a pullback.'};
-      if(p&&Number.isFinite(dayEdge)&&(up?dayEdge>p.entry:dayEdge<p.entry)&&Math.abs(dayEdge-p.entry)>=Math.abs(p.entry-p.stop))p.dayTarget=dayEdge;
-      return {...out,call:trendName,lean:d,scenarios:[p],entryZone:[price,p.entry],reason:'H1 '+(up?'above':'below')+' the cloud, M5 agrees, M15 not against, RSI not exhausted.'+warn};
+      // Option 1 (chat: "sell the bounce"): retest of the nearest M5/M1 Tenkan/Kijun on the far side of
+      // price. The zone runs from the nearest line to the next ones within one 15m ATR of it; the stop
+      // sits just beyond the zone, not beyond the whole leg.
+      // When price has bounced through every M1/M5 line, the retest is at the next resistance
+      // (M5 cloud edge, M15 Tenkan/Kijun, M5 swing), as in chat check 1 (sell at the prior S/R).
+      const z=zoneOf(d,[m1.tenkan,m1.kijun,m5.tenkan,m5.kijun])||zoneOf(d,[up?m5.cloud.top:m5.cloud.bottom,m15.tenkan,m15.kijun,up?m5.swingLow:m5.swingHigh]),lines=z?[z[0]]:[];
+      const scen=[];
+      if(z){
+        const [near,farLine]=z;
+        const stop=farLine-d*0.6*atr15;
+        const o1=plan(d,near,stop,'Option 1 (preferred) — '+trendName+' the '+(up?'pullback':'bounce'),
+          'Entry zone is a retest of the M5/M1 Tenkan/Kijun. Wait for an M1 rejection candle there; an M5 close beyond the stop cancels it.',{zone:[near,farLine]});
+        if(o1)scen.push(o1);
+      }
+      // Option 2 (chat: "sell the breakdown"): M5 close beyond the recent M5 low/high.
+      // Chat used the day low/high as the breakdown level; fall back to the last hour's M5 extreme when
+      // the day edge is far away.
+      const recentEdge=up?m5.swingHigh:m5.swingLow;
+      const trig=Number.isFinite(dayEdge)&&Math.abs(dayEdge-price)<=2*atr15?dayEdge:recentEdge;
+      const o2=plan(d,trig,trig-d*0.8*atr15,'Option 2 — '+trendName+' the '+(up?'breakout':'breakdown'),
+        'Only after an M5 candle closes '+(up?'above ':'below ')+(trig===dayEdge?'the day '+(up?'high':'low'):'the recent M5 '+(up?'high':'low'))+'.',{trigger:true});
+      if(o2&&(trig-price)*d>0&&Math.abs(trig-price)<=2*atr15)scen.push(o2); // skip a trigger price has already passed
+      if(!scen.length)return {...out,call:'WAIT',lean:d,scenarios:[],reason:'H1 and M5 agree but there is no clean retest level or stop. Wait for a pullback.'};
+      const gap=lines.length?Math.abs(lines[0]-price):0;
+      const chase=atr15>0&&gap>0.5*atr15;
+      const flip=up?h1.cloud.bottom:h1.cloud.top;
+      return {...out,call:trendName,lean:d,chase,scenarios:scen,
+        reason:'H1 '+(up?'above':'below')+' the cloud, M5 agrees, M15 not against, RSI not exhausted.'+divNote+(chase?' Price has run away from the Tenkan/Kijun: '+(up?'buying':'selling')+' right now is a poor entry, wait for the '+(up?'pullback':'bounce')+' or the '+(up?'breakout':'break')+'.':'')+warn,
+        flip,flipText:'No '+counterName+' for now. Only worth a look once H1 closes back '+(up?'below':'above')+' '};
     }
     return {...out,call:'WAIT',lean:d,scenarios:[],reason:'H1 is '+(up?'bullish':'bearish')+' but M5/M15 are not confirming yet. Wait for M5 to line up with H1.'};
   }
@@ -180,10 +234,15 @@
   async function candles(sym,tf){
     const now=Date.now();
     if(sym==='BTCUSD')return {bars:closed(await root.BtcFeed.candles(tf,LIMIT),now),source:'Coinbase BTC-USD'};
-    // Check now is a user tap, so ask OKX directly (one retry) before the shared fallbacks, whose
-    // 60 s back-off can still be set by an unrelated background load.
-    const okx=typeof root.fetchOkxMetal==='function'?[{name:'OKX '+(sym==='XAUUSD'?'XAU':'XAG')+'/USDT perp',fn:(iv,lim)=>root.fetchOkxMetal(sym,iv,lim)}]:[];
-    const sources=[...okx,...okx,...(typeof root.metalHistorySources==='function'?root.metalHistorySources(sym).filter(s=>!s.reference):[])];
+    // USD spot index first (the price on the broker chart), one retry. The USDT perp trades a few
+    // dollars above spot, so it is only a labelled fallback.
+    const m=sym==='XAUUSD'?'XAU':'XAG';
+    const spot=typeof root.riyanApi==='function'?[{name:'OKX '+m+'/USD spot index',fn:async(iv,lim)=>{
+      const bars=await root.riyanApi('/api/v1/market/metals/spot?symbol='+sym+'&interval='+encodeURIComponent(iv)+'&limit='+lim);
+      if(!Array.isArray(bars)||bars.some((k,i)=>!(k.l>0&&k.h>=k.l&&k.complete===true)||i>0&&k.t<=bars[i-1].t))throw Error('Invalid spot candles');
+      return bars;}}]:[];
+    const okx=typeof root.fetchOkxMetal==='function'?[{name:'OKX '+m+'/USDT perp (not spot, trades above it)',fn:(iv,lim)=>root.fetchOkxMetal(sym,iv,lim)}]:[];
+    const sources=[...spot,...spot,...okx,...(typeof root.metalHistorySources==='function'?root.metalHistorySources(sym).filter(s=>!s.reference).map(s=>({...s,name:s.name+' (not spot)'})):[])];
     let last;
     for(const s of sources){try{const bars=closed(await s.fn(tf,LIMIT),now);if(bars.length>=MIN_BARS)return {bars,source:s.name};}catch(e){last=e;await new Promise(r=>setTimeout(r,800));}}
     throw last||Error('No metal candle source');
@@ -199,7 +258,7 @@
       let result=predict(frames);
       // OKX/Binance metal perps trade 24/7, so their candles stay fresh when spot gold/silver is shut.
       if(sym!=='BTCUSD'&&typeof root.isMetalsMarketOpen==='function'&&!root.isMetalsMarketOpen())
-        result={...result,call:'MARKET CLOSED',lean:0,scenarios:[],entryZone:null,reason:'Spot '+(sym==='XAUUSD'?'gold':'silver')+' is closed. The table shows the perp candles for reference only; no call.'};
+        result={...result,call:'MARKET CLOSED',lean:0,scenarios:[],entryZone:null,reason:'Spot '+(sym==='XAUUSD'?'gold':'silver')+' is closed. The table is for reference only; no call.'};
       state[sym]={at:Date.now(),frames,sources:[...sources],result};
     }catch(e){state[sym]={at:Date.now(),frames,sources:[...sources],result:{call:'NO DATA',bias:0,alignment:0,scenarios:[],reason:'Check failed: '+((e&&e.message)||'error')}};}
     finally{busy[sym]=false;render();}
@@ -215,14 +274,15 @@
   function resultHtml(sym,s){
     const r=s.result,cls=r.call==='BUY'?'ich-up':r.call==='SELL'?'ich-dn':r.call==='CAUTION'||r.call.startsWith('DO NOT')?'ich-warn':'ich-flat';
     const lean=r.call==='WAIT'&&r.lean?(r.lean>0?' · H1 bullish':' · H1 bearish'):'';
-    let h='<div class="ich-call '+cls+'"><span class="ich-big">'+esc(r.call==='CAUTION'?'CAUTION ZONE':r.call==='BUY'||r.call==='SELL'?r.call+' bias':r.call)+lean+'</span><span>Alignment '+r.alignment+'% '+(r.bias>0?'bullish':r.bias<0?'bearish':'')+'</span></div>';
+    let h='<div class="ich-call '+cls+'"><span class="ich-big">'+esc(r.call==='CAUTION'?'CAUTION ZONE':r.call==='BUY'||r.call==='SELL'?r.call+' bias'+(r.chase?' — don\'t chase':''):r.call)+lean+'</span><span>Alignment '+r.alignment+'% '+(r.bias>0?'bullish':r.bias<0?'bearish':'')+'</span></div>';
     h+='<p class="ich-why">'+esc(r.reason)+'</p>';
     if(r.day&&Number.isFinite(r.day.lo))h+='<p class="ich-lv">Price <b>'+fmt(sym,r.price)+'</b> · day low <b>'+fmt(sym,r.day.lo)+'</b> · day high <b>'+fmt(sym,r.day.hi)+'</b> (UTC day)</p>';
     for(const p of r.scenarios||[]){
-      h+='<div class="ich-scn"><b class="'+(p.dir>0?'ich-up':'ich-dn')+'">'+esc(p.label)+'</b><p>'+esc(p.when)+'</p><p>'+p.side+' entry ≈ <b>'+fmt(sym,p.entry)+'</b>'+
-        (r.entryZone&&Math.abs(r.entryZone[0]-r.entryZone[1])>0?' (zone '+fmt(sym,Math.min(...r.entryZone))+' – '+fmt(sym,Math.max(...r.entryZone))+')':'')+
-        ' · SL <b>'+fmt(sym,p.stop)+'</b> · TP1 <b>'+fmt(sym,p.tp1)+'</b> · TP2 <b>'+fmt(sym,p.tp2)+'</b>'+(p.dayTarget?' · day '+(p.dir>0?'high':'low')+' <b>'+fmt(sym,p.dayTarget)+'</b>':'')+'</p></div>';
+      const zone=p.zone&&Math.abs(p.zone[0]-p.zone[1])>0?fmt(sym,Math.min(...p.zone))+' – '+fmt(sym,Math.max(...p.zone)):fmt(sym,p.entry);
+      h+='<div class="ich-scn"><b class="'+(p.dir>0?'ich-up':'ich-dn')+'">'+esc(p.label)+'</b><p>'+esc(p.when)+'</p><p>'+p.side+' '+(p.trigger?'on close beyond <b>':'entry <b>')+zone+'</b>'+
+        ' · SL <b>'+fmt(sym,p.stop)+'</b> · '+(p.tps||[p.tp1,p.tp2]).map((v,k)=>'T'+(k+1)+' <b>'+fmt(sym,v)+'</b>').join(' · ')+'</p></div>';
     }
+    if(r.flipText&&Number.isFinite(r.flip))h+='<p class="ich-lv"><b>'+esc(r.flipText)+fmt(sym,r.flip)+'</b> (H1 cloud edge).</p>';
     h+='<div class="ich-tbl"><table><thead><tr><th>TF</th><th>Trend</th><th>Cloud</th><th>TK</th><th>Kijun</th><th>Chikou</th><th>Future</th><th>RSI</th></tr></thead><tbody>'+
       FRAMES.map(f=>frameRow(f,s.frames[f.tf])).join('')+'</tbody></table></div>';
     h+='<p class="ich-foot">Checked '+new Date(s.at).toLocaleTimeString()+' on closed candles · '+esc(s.sources.join(', ')||'no source')+(r.stale?.length?' · stale: '+esc(r.stale.join(', ')):'')+(s.sources.length>1?' · ⚠ timeframes came from different sources, levels may be offset':'')+'. Ichimoku 9/26/52 shift 26, RSI 14. Reference levels, not orders. Analysis only, not a promise of profit.</p>';
