@@ -17,6 +17,7 @@
     signals:{panel:'ts',title:'Auto Signals',group:'Trading desk',description:'Review confirmed setups, locked levels and the conditions the engine is waiting for.',links:['scalp','manual','history','analysis']},
     scalp:{panel:'tsc',title:'Low Profit',group:'Trading desk',description:'Monitor small-target paper setups, risk limits and the live watch.',links:['volumeTrap','signals','manual','analytics']},
     manual:{panel:'tma',title:'Trade Planner',group:'Trading desk',description:'Build an on-demand plan with entry, structure, targets and clear reasons to wait.',links:['analysis','chart','signals']},
+    ichimoku:{panel:'tic',title:'Ichimoku Cloud',group:'Research desk',description:'Read the 1m to 1H Ichimoku clouds for gold, silver and Bitcoin on demand.',links:['analysis','manual','chart']},
     analysis:{panel:'tan',title:'Market Analysis',group:'Research desk',description:'Connect higher-timeframe bias with key levels, order blocks and upcoming events.',links:['manual','chart','session','flow']},
     session:{panel:'tse',title:'Sessions & Events',group:'Research desk',description:'Understand session timing and event context before reviewing a setup.',links:['analysis','flow','research']},
     flow:{panel:'tfl',title:'Flow & Volume',group:'Research desk',description:'Explore recurring time-of-day patterns and the available volume references.',links:['volumeTrap','analysis','session','research']},
