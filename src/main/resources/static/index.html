@@ -173,7 +173,9 @@ canvas.sp{flex:1;height:22px;display:block}
 .tf{padding:4px 9px;font-size:11px;font-weight:600;border:1px solid var(--bdr);background:var(--sur);color:var(--mut);border-radius:6px;cursor:pointer;font-family:'Inter',sans-serif}
 .tf.active{background:var(--acc);border-color:var(--acc);color:#0a0c10}
 .tv-container{border:1px solid var(--bdr);border-radius:11px;overflow:hidden;height:370px;background:#131722;position:relative}
-.tv-loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--mut);font-size:13px;pointer-events:none;z-index:2}
+.tv-loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:8px;color:var(--mut);font-size:13px;pointer-events:none;z-index:2;background:#131722}
+.tv-retry,.tv-reload{background:none;border:1px solid var(--bdr);border-radius:7px;color:var(--txt,#e6edf3);font:inherit;padding:3px 9px;cursor:pointer}
+.tv-reload{border:0;padding:0;color:var(--mut);text-decoration:underline}
 .tv-note{font-size:10px;color:var(--dim);text-align:center;padding:5px 14px 6px}
 .qa-row{display:flex;gap:5px;flex-wrap:wrap;padding:6px 14px 8px}
 .qa{padding:5px 10px;background:var(--card);border:1px solid var(--bdr);border-radius:7px;font-size:11px;font-weight:600;color:var(--txt);cursor:pointer;font-family:'Inter',sans-serif}
@@ -1220,7 +1222,7 @@ body{background:
   <div class="cwrap">
     <div class="chdr"><div class="csym-txt" id="csym">XAU/USD · Gold</div><div class="tfs"><button class="tf" onclick="setTF('1',this)">1m</button><button class="tf" onclick="setTF('5',this)">5m</button><button class="tf" onclick="setTF('15',this)">15m</button><button class="tf active" onclick="setTF('60',this)">1H</button><button class="tf" onclick="setTF('D',this)">1D</button></div></div>
     <div class="tv-container"><div class="tv-loading" id="tvLoading">📈 Loading chart...</div><div id="tvWidgetWrap" style="height:100%"></div></div>
-    <div class="tv-note">TradingView · OANDA/Binance data · Pinch to zoom</div>
+    <div class="tv-note">TradingView · OANDA/Coinbase data · Pinch to zoom · <button type="button" class="tv-reload" onclick="loadTVChart(true)">↻ Reload chart</button></div>
   </div>
   <div class="qa-row"><button class="qa active" id="qa-XAUUSD" onclick="pickChart('XAUUSD')">🥇 XAU</button><button class="qa" id="qa-XAGUSD" onclick="pickChart('XAGUSD')">🥈 XAG</button><button class="qa" id="qa-BTCUSD" onclick="pickChart('BTCUSD')">₿ BTC</button></div>
 
@@ -1896,17 +1898,55 @@ function setTF(tf,btn){curTF=tf;document.querySelectorAll('.tf').forEach(b=>b.cl
 function setFilter(f,btn){histFilter=f;document.querySelectorAll('.filter-btn').forEach(b=>b.classList.remove('active'));btn.classList.add('active');renderHistory();}
 
 // ═══ TRADINGVIEW CHART ═════════════════════════════════════════════════════
-let tvCount=0,tvKey='';
+// The chart is TradingView's iframe. Until that frame has loaded (slow mobile data), or after the
+// phone has dropped it while the app sat in the background, it paints as a blank white/grey box.
+// 2026-12-01 fix: the frame stays hidden behind "Loading chart…" until TradingView reports the
+// chart ready (widget.ready, sent from inside the frame; a plain iframe load also fires for an
+// error page, so it is not enough). No fixed 2.5 s timer any more. If it is not ready in 15 s it
+// is rebuilt once, then a Retry button is shown; and it is rebuilt when the app returns after
+// more than 2 minutes in the background (on the next open if the chart was not on screen).
+let tvCount=0,tvKey='',tvState='',tvTimer=0,tvRetried=false,tvHiddenAt=0,tvStale=false;
+const TV_LOAD_MS=15000,TV_RESUME_MS=120000;
+function tvOverlay(text,retry){
+  const el=document.getElementById('tvLoading');if(!el)return;
+  el.style.display=text?'flex':'none';el.style.pointerEvents=retry?'auto':'none';
+  if(text)el.innerHTML=text+(retry?' <button type="button" class="tv-retry" onclick="loadTVChart(true)">↻ Retry</button>':'');
+}
+function tvGiveUp(n){
+  if(n!==tvCount||tvState==='ready')return;
+  if(!tvRetried){loadTVChart('retry');return;}
+  tvState='failed';tvOverlay('⚠ Chart didn\'t load',true);
+}
 function loadTVChart(force=false){
   const a=ASSETS[selAsset],key=a.tvSym+'|'+curTF,host=document.getElementById('tvWidgetWrap');
-  if(!force&&key===tvKey&&host.querySelector('iframe'))return;
-  tvKey=key;tvCount++;const uid='tv'+tvCount;
+  if(!force&&key===tvKey&&tvState!=='failed'&&!tvStale&&host.querySelector('iframe'))return;
+  tvStale=false;
+  tvRetried=force==='retry'||(key===tvKey&&!force&&tvRetried);
+  tvKey=key;tvCount++;const n=tvCount,uid='tv'+n;
   host.innerHTML=`<div id="${uid}" style="height:100%;width:100%"></div>`;
-  document.getElementById('tvLoading').style.display='flex';
+  tvState='loading';tvOverlay('📈 Loading chart…');
+  clearTimeout(tvTimer);tvTimer=setTimeout(()=>tvGiveUp(n),TV_LOAD_MS);
   const cfg={container_id:uid,autosize:true,symbol:a.tvSym,interval:curTF,timezone:'Asia/Kolkata',theme:'dark',style:'1',locale:'en',toolbar_bg:'#0f131a',enable_publishing:false,hide_side_toolbar:true,allow_symbol_change:false,save_image:false,backgroundColor:'rgba(10,12,16,1)',gridColor:'rgba(33,38,45,0.8)',hide_volume:false,support_host:'https://www.tradingview.com',overrides:{'paneProperties.background':'#0a0c10','paneProperties.backgroundType':'solid','mainSeriesProperties.candleStyle.upColor':'#26a69a','mainSeriesProperties.candleStyle.downColor':'#ef5350','mainSeriesProperties.candleStyle.borderUpColor':'#26a69a','mainSeriesProperties.candleStyle.borderDownColor':'#ef5350','mainSeriesProperties.candleStyle.wickUpColor':'#26a69a','mainSeriesProperties.candleStyle.wickDownColor':'#ef5350'}};
-  const go=()=>{try{new window.TradingView.widget(cfg);}catch(e){}setTimeout(()=>document.getElementById('tvLoading').style.display='none',2500);};
-  if(window.TradingView){go();}else{const s=document.createElement('script');s.src='https://s3.tradingview.com/tv.js';s.onload=go;s.onerror=()=>{document.getElementById('tvLoading').textContent='⚠ Chart needs internet';};document.head.appendChild(s);}
-  setTimeout(()=>document.getElementById('tvLoading').style.display='none',6000);
+  const go=()=>{
+    if(n!==tvCount)return;
+    let w;try{w=new window.TradingView.widget(cfg);}catch(e){return tvGiveUp(n);}
+    const f=w&&w.iframe||host.querySelector('iframe');
+    if(!f||!f.addEventListener)return tvGiveUp(n);
+    f.style.visibility='hidden';
+    const shown=()=>{if(n!==tvCount)return;clearTimeout(tvTimer);tvState='ready';f.style.visibility='';tvOverlay('');};
+    if(typeof w.ready==='function')w.ready(shown);else f.addEventListener('load',shown,{once:true});
+  };
+  if(window.TradingView){go();}else{const s=document.createElement('script');s.src='https://s3.tradingview.com/tv.js';s.onload=go;s.onerror=()=>{if(n!==tvCount)return;clearTimeout(tvTimer);s.remove();tvState='failed';tvOverlay('⚠ Chart needs internet',true);};document.head.appendChild(s);}
+}
+function tvResume(){
+  if(document.hidden){tvHiddenAt=Date.now();return;}
+  const tc=document.getElementById('tc'),away=tvHiddenAt?Date.now()-tvHiddenAt:0;tvHiddenAt=0;
+  if(away>TV_RESUME_MS)tvStale=true;
+  if(tvKey&&tc&&tc.style.display!=='none'&&(tvState==='failed'||tvStale))loadTVChart(true);
+}
+if(typeof document.addEventListener==='function'){
+  document.addEventListener('visibilitychange',tvResume);
+  window.addEventListener('pageshow',e=>{if(e.persisted)tvStale=true;});
 }
 
 // ═══ OHLC SOURCES ══════════════════════════════════════════════════════════
@@ -2147,15 +2187,17 @@ async function performMetalQuotes(){
   }));
   metalsOk=freshQuote('XAUUSD')&&freshQuote('XAGUSD');
 }
-// 2026-11-30: live metal price = OKX spot index (XAU-USDT / XAG-USDT, a composite of spot venues,
-// updated about every second). gold-api.com was dropped: on 2026-11-30 it matched COMEX futures
+// 2026-11-30: live metal price = OKX spot index (a composite of spot venues, updated about every second).
+// 2026-12-01: use the USD-quoted index (XAU-USD / XAG-USD), not XAU-USDT. USDT traded at 0.9989 USD,
+// so the USDT index sat about $5 (0.11%) above OANDA:XAUUSD on the chart; the USD index matched it
+// within about $0.50. gold-api.com was dropped: on 2026-11-30 it matched COMEX futures
 // (Yahoo GC=F) and sat about $22 (0.6%) above spot, so the card, the re-based candles
 // and every Auto/Low Profit level were that far from OANDA/MT5. Never re-base to a futures price.
-const METAL_QUOTE_URL={XAUUSD:'https://www.okx.com/api/v5/market/index-tickers?instId=XAU-USDT',XAGUSD:'https://www.okx.com/api/v5/market/index-tickers?instId=XAG-USDT'};
+const METAL_QUOTE_URL={XAUUSD:'https://www.okx.com/api/v5/market/index-tickers?instId=XAU-USD',XAGUSD:'https://www.okx.com/api/v5/market/index-tickers?instId=XAG-USD'};
 function parseMetalIndex(q,code,now){
   const d=q?.code==='0'&&Array.isArray(q.data)?q.data[0]:null,p=+d?.idxPx,at=+d?.ts;
   // Up to 5 s of clock skew is tolerated (and clamped); a quote 30 s old is never current.
-  if(!d||d.instId!==code+'-USDT'||!PaperMath.positive(p)||!Number.isFinite(at)||at>now+5000||now-at>=30000)throw Error('Metal quote stale or invalid');
+  if(!d||d.instId!==code+'-USD'||!PaperMath.positive(p)||!Number.isFinite(at)||at>now+5000||now-at>=30000)throw Error('Metal quote stale or invalid');
   return{price:p,at:Math.min(at,now)};
 }
 async function bootstrapAll(){

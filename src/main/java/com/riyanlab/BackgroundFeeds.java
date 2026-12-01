@@ -126,11 +126,11 @@ public class BackgroundFeeds {
     long clock(){return System.currentTimeMillis();}
     private String safeError(Exception e){return e.getMessage()==null?"Market data unavailable":e.getMessage().substring(0,Math.min(240,e.getMessage().length()));}
     static String metalQuoteUrl(String sym){
-        return "https://www.okx.com/api/v5/market/index-tickers?instId="+(sym.equals("XAUUSD")?"XAU":"XAG")+"-USDT";
+        return "https://www.okx.com/api/v5/market/index-tickers?instId="+(sym.equals("XAUUSD")?"XAU":"XAG")+"-USD";
     }
     /** {price, providerTimeMs} from an OKX index ticker. Rejects the wrong instrument, bad values, >5 s future or >=30 s old. */
     static double[] metalIndexQuote(JsonNode quote,String symbol,long now){
-        String inst=(symbol.equals("XAUUSD")?"XAU":"XAG")+"-USDT";
+        String inst=(symbol.equals("XAUUSD")?"XAU":"XAG")+"-USD";
         JsonNode d=quote.path("data").path(0);
         double price=Double.parseDouble(d.path("idxPx").asText("NaN"));long at=Long.parseLong(d.path("ts").asText("-1"));
         if(!"0".equals(quote.path("code").asText())||!inst.equals(d.path("instId").asText())||!Double.isFinite(price)||price<=0||at<=0||at>now+5000||now-at>=30000)

@@ -276,7 +276,7 @@ body[data-workspace-tab=chart] #orbitalWorkspace{display:none}
 #orbitalWorkspace .workspace-heading{min-height:0;padding:14px 0 6px}
 body.today-view #mainScroll>*{max-width:1180px;margin-left:auto;margin-right:auto}
 body.today-view #orbitalOverview .orbit-hero{display:none}
-body.today-view #orbitalOverview{position:sticky;top:0;z-index:20;padding:10px 0;margin-bottom:6px;background:linear-gradient(var(--bg,#070b16) 82%,transparent)}
+body.today-view #orbitalOverview{position:sticky;top:0;z-index:20;padding:10px 0;margin-bottom:6px;background:var(--bg,#070b16);box-shadow:0 8px 10px -6px var(--bg,#070b16)}
 body.today-view .orbit-quotes{gap:10px;margin:0}
 body.today-view .orbit-quote{min-height:0;padding:12px 14px;border-radius:14px;flex-direction:row;align-items:center;border-left:3px solid #2a4169}
 body.today-view #orbit-card-XAUUSD{border-left-color:#e9b949}body.today-view #orbit-card-XAGUSD{border-left-color:#b8c4d6}body.today-view #orbit-card-BTCUSD{border-left-color:#f7931a}
