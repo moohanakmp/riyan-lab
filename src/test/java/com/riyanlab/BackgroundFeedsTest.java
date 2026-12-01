@@ -97,7 +97,7 @@ class BackgroundFeedsTest {
   assertThrows(RuntimeException.class,()->BackgroundFeeds.metalIndexQuote(json.createObjectNode().put("code","51001"),"XAUUSD",now));
  }
  private com.fasterxml.jackson.databind.node.ObjectNode index(String code,double price,long at){
-  var q=json.createObjectNode().put("code","0");q.putArray("data").addObject().put("instId",code+"-USDT").put("idxPx",String.valueOf(price)).put("ts",String.valueOf(at));return q;
+  var q=json.createObjectNode().put("code","0");q.putArray("data").addObject().put("instId",code+"-USD").put("idxPx",String.valueOf(price)).put("ts",String.valueOf(at));return q;
  }
  private BackgroundFeeds timedFeeds(MarketDataController market,long[] clock){
   return new BackgroundFeeds(market,json){@Override long clock(){return clock[0];}};
@@ -109,7 +109,7 @@ class BackgroundFeedsTest {
    return url.contains("index-tickers")?org.springframework.http.ResponseEntity.ok(index("XAU",3638.19,t0).toString()):org.springframework.http.ResponseEntity.status(503).body("{}");});
   var out=json.createObjectNode();timedFeeds(market,clock).refreshQuote("XAUUSD",out);
   assertEquals(3638.19,out.path("price").asDouble());assertEquals(t0,out.path("quoteAt").asLong());
-  verify(market).publicData("https://www.okx.com/api/v5/market/index-tickers?instId=XAU-USDT");
+  verify(market).publicData("https://www.okx.com/api/v5/market/index-tickers?instId=XAU-USD");
   verify(market,never()).publicData(contains("gold-api"));
  }
  @Test void staleIndexQuoteIsRejectedNotShownAsCurrent(){

@@ -46,7 +46,7 @@ public class MarketDataController {
             if("api.gold-api.com".equals(u.getHost())&&Set.of("/price/XAU","/price/XAG").contains(u.getPath())&&u.getQuery()==null)return u;
             if("www.okx.com".equals(u.getHost())){
                 // Spot index (gold/silver live price): exactly one fixed instrument, nothing else.
-                if("/api/v5/market/index-tickers".equals(u.getPath())&&Set.of("instId=XAU-USDT","instId=XAG-USDT").contains(String.valueOf(u.getQuery())))return u;
+                if("/api/v5/market/index-tickers".equals(u.getPath())&&Set.of("instId=XAU-USD","instId=XAG-USD").contains(String.valueOf(u.getQuery())))return u;
                 if(!"/api/v5/market/candles".equals(u.getPath())||u.getQuery()==null)throw new IllegalArgumentException();
                 Map<String,String> q=new HashMap<>();
                 for(String item:u.getQuery().split("&")){

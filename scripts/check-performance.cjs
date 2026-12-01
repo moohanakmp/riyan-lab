@@ -51,16 +51,26 @@ function fixture(){
   setSbar(){},calibrateMetal(){},Date,renderFeedStatus(){},SYMS:[],freshQuote:()=>false,signalHistory:[],scalpHist:[],evaluateSignals(){},document:{getElementById:()=>({style:{display:'none'}})}});
  vm.runInContext(extract('async function bootstrapAll(){','async function manualRefresh(){'),boot);
  const startup=boot.bootstrapAll();assert.deepEqual(events.slice(0,2),['crypto','metals'],'prices start before history completes');pending.forEach(r=>r());await startup;
- let widgets=0,hasFrame=false;
- const host={querySelector:()=>hasFrame?{}:null,set innerHTML(value){hasFrame=false;}},loading={style:{}};
+ let widgets=0,frame=null,timers=[];
+ const mkFrame=()=>{const f={style:{},listeners:{},addEventListener(t,cb){this.listeners[t]=cb;}};return f;};
+ const host={querySelector:()=>frame,set innerHTML(value){frame=null;}},loading={style:{},innerHTML:''};
  const chart=vm.createContext({ASSETS:{XAUUSD:{tvSym:'OANDA:XAUUSD'},XAGUSD:{tvSym:'OANDA:XAGUSD'}},selAsset:'XAUUSD',curTF:'60',
-  document:{getElementById:id=>id==='tvWidgetWrap'?host:loading},setTimeout(){},
-  window:{TradingView:{widget:function(){widgets++;hasFrame=true;}}}});
- vm.runInContext(extract("let tvCount=0,tvKey='';",'// ═══ OHLC SOURCES'),chart);
- chart.loadTVChart();chart.loadTVChart();assert.equal(widgets,1,'tab revisit reuses the loaded iframe');
- chart.curTF='5';chart.loadTVChart();assert.equal(widgets,2,'timeframe change reloads chart');
- chart.selAsset='XAGUSD';chart.loadTVChart();assert.equal(widgets,3,'instrument change reloads chart');
- chart.loadTVChart(true);assert.equal(widgets,4,'explicit manual refresh reloads chart');
- hasFrame=false;chart.loadTVChart();assert.equal(widgets,5,'missing iframe can recover');
+  document:{getElementById:id=>id==='tvWidgetWrap'?host:loading},setTimeout(cb,ms){timers.push(cb);return timers.length;},clearTimeout(){},Date,
+  window:{TradingView:{widget:function(){widgets++;frame=mkFrame();this.iframe=frame;}}}});
+ vm.runInContext(extract("let tvCount=0,tvKey='',tvState=''",'// ═══ OHLC SOURCES'),chart);
+ const loaded=()=>{frame.listeners.load();};
+ chart.loadTVChart();assert.equal(frame.style.visibility,'hidden','unloaded TradingView frame is hidden, never a blank white box');
+ assert.equal(loading.style.display,'flex','loading overlay stays up until the frame loads');
+ loaded();assert.equal(frame.style.visibility,'');assert.equal(loading.style.display,'none','overlay drops once the frame loads');
+ chart.loadTVChart();assert.equal(widgets,1,'tab revisit reuses the loaded iframe');
+ chart.curTF='5';chart.loadTVChart();loaded();assert.equal(widgets,2,'timeframe change reloads chart');
+ chart.selAsset='XAGUSD';chart.loadTVChart();loaded();assert.equal(widgets,3,'instrument change reloads chart');
+ chart.loadTVChart(true);loaded();assert.equal(widgets,4,'explicit manual refresh reloads chart');
+ frame=null;chart.loadTVChart();loaded();assert.equal(widgets,5,'missing iframe can recover');
+ // A frame that never loads: one automatic rebuild, then a Retry button; stale timers are ignored.
+ timers=[];chart.curTF='15';chart.loadTVChart();timers.at(-1)();assert.equal(widgets,7,'never-loaded frame is rebuilt once');
+ timers.at(-1)();assert.equal(widgets,7,'no endless rebuild loop');assert.match(loading.innerHTML,/Retry/);assert.equal(loading.style.display,'flex');
+ timers[0]();assert.equal(widgets,7,'an old timer cannot rebuild a newer chart');
+ chart.loadTVChart();assert.equal(widgets,8,'a failed chart rebuilds when shown again');loaded();
  console.log('PASS shared refresh recovery, analysis coalescing/retry, early quote startup and chart reuse/refresh');
 })().catch(e=>{console.error(e);process.exitCode=1;});
