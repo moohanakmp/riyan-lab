@@ -115,7 +115,7 @@
       ['M5',m5.trend+', '+rsiTxt(m5)+(m5.divergence?', '+(m5.divergence>0?'bullish':'bearish')+' RSI divergence':'')],['M1',m1.trend+', '+rsiTxt(m1)]];
     const out={bias,alignment,stale,factors,price,day};
     const d=bull(h1)?1:bear(h1)?-1:0;
-    if(d===0)return {...out,call:'WAIT',lean:sgn(bias),scenarios:[],reason:h1.priceCloud===0?'1H price is inside the cloud: no big-picture direction. Wait for a 1H close outside the cloud.':
+    if(d===0)return {...out,call:'WAIT',lean:0,scenarios:[],reason:h1.priceCloud===0?'1H price is inside the cloud: no big-picture direction. Wait for a 1H close outside the cloud.':
       '1H is '+(h1.priceCloud>0?'above':'below')+' the cloud but its Tenkan/Kijun/Chikou disagree (H1 NEUTRAL). Wait for H1 to line up.'};
     const up=d>0,trendName=up?'BUY':'SELL',counterName=up?'SELL':'BUY';
     const extreme=f=>Number.isFinite(f.rsi)&&(up?f.rsi>70:f.rsi<30);
