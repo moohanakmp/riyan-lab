@@ -56,9 +56,9 @@ function fixture(){
  const host={querySelector:()=>frame,set innerHTML(value){frame=null;}},loading={style:{},innerHTML:''};
  const chart=vm.createContext({ASSETS:{XAUUSD:{tvSym:'OANDA:XAUUSD'},XAGUSD:{tvSym:'OANDA:XAGUSD'}},selAsset:'XAUUSD',curTF:'60',
   document:{getElementById:id=>id==='tvWidgetWrap'?host:loading},setTimeout(cb,ms){timers.push(cb);return timers.length;},clearTimeout(){},Date,
-  window:{TradingView:{widget:function(){widgets++;frame=mkFrame();this.iframe=frame;}}}});
+  window:{TradingView:{widget:function(){widgets++;frame=mkFrame();this.iframe=frame;this.ready=cb=>{frame.ready=cb;};}}}});
  vm.runInContext(extract("let tvCount=0,tvKey='',tvState=''",'// ═══ OHLC SOURCES'),chart);
- const loaded=()=>{frame.listeners.load();};
+ const loaded=()=>{frame.ready();};
  chart.loadTVChart();assert.equal(frame.style.visibility,'hidden','unloaded TradingView frame is hidden, never a blank white box');
  assert.equal(loading.style.display,'flex','loading overlay stays up until the frame loads');
  loaded();assert.equal(frame.style.visibility,'');assert.equal(loading.style.display,'none','overlay drops once the frame loads');
@@ -72,5 +72,8 @@ function fixture(){
  timers.at(-1)();assert.equal(widgets,7,'no endless rebuild loop');assert.match(loading.innerHTML,/Retry/);assert.equal(loading.style.display,'flex');
  timers[0]();assert.equal(widgets,7,'an old timer cannot rebuild a newer chart');
  chart.loadTVChart();assert.equal(widgets,8,'a failed chart rebuilds when shown again');loaded();
+ assert.equal(frame.listeners.load,undefined,'an iframe load alone (could be an error page) never reveals the chart');
+ chart.loadTVChart();assert.equal(widgets,8);chart.tvStale=true;vm.runInContext('tvStale=true',chart);chart.loadTVChart();assert.equal(widgets,9,'chart dropped while the app was away is rebuilt on next open');loaded();
+ chart.loadTVChart();assert.equal(widgets,9,'stale flag clears after rebuild');
  console.log('PASS shared refresh recovery, analysis coalescing/retry, early quote startup and chart reuse/refresh');
 })().catch(e=>{console.error(e);process.exitCode=1;});

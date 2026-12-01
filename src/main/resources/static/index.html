@@ -1900,10 +1900,12 @@ function setFilter(f,btn){histFilter=f;document.querySelectorAll('.filter-btn').
 // ═══ TRADINGVIEW CHART ═════════════════════════════════════════════════════
 // The chart is TradingView's iframe. Until that frame has loaded (slow mobile data), or after the
 // phone has dropped it while the app sat in the background, it paints as a blank white/grey box.
-// 2026-12-01 fix: the frame stays hidden behind "Loading chart…" until it fires load (no fixed
-// 2.5 s timer any more); if it never loads it is rebuilt once, then a Retry button is shown; and
-// it is rebuilt when the app returns after more than 2 minutes in the background.
-let tvCount=0,tvKey='',tvState='',tvTimer=0,tvRetried=false,tvHiddenAt=0;
+// 2026-12-01 fix: the frame stays hidden behind "Loading chart…" until TradingView reports the
+// chart ready (widget.ready, sent from inside the frame; a plain iframe load also fires for an
+// error page, so it is not enough). No fixed 2.5 s timer any more. If it is not ready in 15 s it
+// is rebuilt once, then a Retry button is shown; and it is rebuilt when the app returns after
+// more than 2 minutes in the background (on the next open if the chart was not on screen).
+let tvCount=0,tvKey='',tvState='',tvTimer=0,tvRetried=false,tvHiddenAt=0,tvStale=false;
 const TV_LOAD_MS=15000,TV_RESUME_MS=120000;
 function tvOverlay(text,retry){
   const el=document.getElementById('tvLoading');if(!el)return;
@@ -1917,7 +1919,8 @@ function tvGiveUp(n){
 }
 function loadTVChart(force=false){
   const a=ASSETS[selAsset],key=a.tvSym+'|'+curTF,host=document.getElementById('tvWidgetWrap');
-  if(!force&&key===tvKey&&tvState!=='failed'&&host.querySelector('iframe'))return;
+  if(!force&&key===tvKey&&tvState!=='failed'&&!tvStale&&host.querySelector('iframe'))return;
+  tvStale=false;
   tvRetried=force==='retry'||(key===tvKey&&!force&&tvRetried);
   tvKey=key;tvCount++;const n=tvCount,uid='tv'+n;
   host.innerHTML=`<div id="${uid}" style="height:100%;width:100%"></div>`;
@@ -1930,18 +1933,20 @@ function loadTVChart(force=false){
     const f=w&&w.iframe||host.querySelector('iframe');
     if(!f||!f.addEventListener)return tvGiveUp(n);
     f.style.visibility='hidden';
-    f.addEventListener('load',()=>{if(n!==tvCount)return;clearTimeout(tvTimer);tvState='ready';f.style.visibility='';tvOverlay('');},{once:true});
+    const shown=()=>{if(n!==tvCount)return;clearTimeout(tvTimer);tvState='ready';f.style.visibility='';tvOverlay('');};
+    if(typeof w.ready==='function')w.ready(shown);else f.addEventListener('load',shown,{once:true});
   };
   if(window.TradingView){go();}else{const s=document.createElement('script');s.src='https://s3.tradingview.com/tv.js';s.onload=go;s.onerror=()=>{if(n!==tvCount)return;clearTimeout(tvTimer);s.remove();tvState='failed';tvOverlay('⚠ Chart needs internet',true);};document.head.appendChild(s);}
 }
 function tvResume(){
   if(document.hidden){tvHiddenAt=Date.now();return;}
   const tc=document.getElementById('tc'),away=tvHiddenAt?Date.now()-tvHiddenAt:0;tvHiddenAt=0;
-  if(tvKey&&tc&&tc.style.display!=='none'&&(tvState==='failed'||away>TV_RESUME_MS))loadTVChart(true);
+  if(away>TV_RESUME_MS)tvStale=true;
+  if(tvKey&&tc&&tc.style.display!=='none'&&(tvState==='failed'||tvStale))loadTVChart(true);
 }
 if(typeof document.addEventListener==='function'){
   document.addEventListener('visibilitychange',tvResume);
-  window.addEventListener('pageshow',e=>{if(e.persisted&&tvKey&&document.getElementById('tc')?.style.display!=='none')loadTVChart(true);});
+  window.addEventListener('pageshow',e=>{if(e.persisted)tvStale=true;});
 }
 
 // ═══ OHLC SOURCES ══════════════════════════════════════════════════════════
