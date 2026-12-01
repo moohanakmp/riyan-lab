@@ -19,22 +19,37 @@ assert.equal(L.tenkan,(20+9)/2);assert.equal(L.kijun,(20+9)/2);assert.equal(L.sp
 const cl=I.cloudAt(b,119);assert.equal(cl.top,10);assert.equal(cl.bottom,10); // computed 25 bars back, before the spike
 console.log('PASS Tenkan/Kijun/Span B midpoints and 25-bar cloud shift');
 
-const series=(n,ms,step,end)=>{const out=[];const t0=Math.floor(end/ms)*ms-n*ms;
-  for(let i=0;i<n;i++){const c=100+step*i+(i%2?0.2:-0.2);out.push({t:t0+i*ms,ms,o:c-step/2,h:c+0.5,l:c-0.5,c});}return out;};
+// Trend with pullbacks (3 up, 2 down) keeps RSI near 60/40; 'run' has no pullbacks (RSI extreme).
+const series=(n,ms,dir,end,run=false)=>{const out=[];const t0=Math.floor(end/ms)*ms-n*ms;let c=100;
+  for(let i=0;i<n;i++){const o=c;c+=run?dir*0.6:(i%5<3?dir*1:-dir*0.9);out.push({t:t0+i*ms,ms,o,h:Math.max(o,c)+0.3,l:Math.min(o,c)-0.3,c});}return out;};
 const now=Date.UTC(2026,11,1,12,0,30);
-const frames=step=>Object.fromEntries(I.FRAMES.map(f=>[f.tf,I.analyseFrame(series(160,f.ms,step,now))]));
-const up=frames(0.6),down=frames(-0.6);
-for(const f of I.FRAMES){assert.equal(up[f.tf].trend,'STRONG BULL');assert.equal(down[f.tf].trend,'STRONG BEAR');assert.equal(up[f.tf].score,5);}
-let r=I.predict(up,now);assert.equal(r.call,'BUY');assert.equal(r.alignment,100);assert(r.levels.stop<r.levels.entry&&r.levels.tp2>r.levels.tp1);
-r=I.predict(down,now);assert.equal(r.call,'SELL');assert(r.levels.stop>r.levels.entry&&r.levels.tp2<r.levels.tp1);
-console.log('PASS clean up/down trends give BUY/SELL with levels on the right side');
+const frames=(dir,run)=>Object.fromEntries(I.FRAMES.map(f=>[f.tf,I.analyseFrame(series(160,f.ms,dir,now,run))]));
+const up=frames(1),down=frames(-1),dump=frames(-1,true),pump=frames(1,true);
+for(const f of I.FRAMES){assert.match(up[f.tf].trend,/BULL/);assert.match(down[f.tf].trend,/BEAR/);
+  assert(up[f.tf].rsi>50&&up[f.tf].rsi<70,'pullback trend RSI '+up[f.tf].rsi);assert(dump[f.tf].rsi<30);}
+let r=I.predict(up,now);assert.equal(r.call,'BUY',r.reason);assert.equal(r.scenarios.length,1);
+let p=r.scenarios[0];assert(p.stop<p.entry&&p.tp1>p.entry&&p.tp2>p.tp1);
+r=I.predict(down,now);assert.equal(r.call,'SELL',r.reason);p=r.scenarios[0];assert(p.stop>p.entry&&p.tp2<p.tp1);
+console.log('PASS clean H1-led trend with normal RSI gives BUY/SELL bias, stop on the right side');
 
-const mixed={...up,'15m':down['15m']};r=I.predict(mixed,now);assert.equal(r.call,'WAIT');assert.equal(r.lean,1);assert(/15m/.test(r.reason));
-const noTrigger={...up,'5m':down['5m']};assert.equal(I.predict(noTrigger,now).call,'WAIT');
-const htfSplit={...up,'30m':down['30m']};r=I.predict(htfSplit,now);assert.equal(r.call,'WAIT');assert(/disagree/.test(r.reason));
+r=I.predict(dump,now);assert.equal(r.call,'DO NOT SELL',r.reason);assert.equal(r.scenarios.length,2);
+const [A,B]=r.scenarios;assert.equal(A.side,'BUY');assert(A.stop<r.day.lo&&A.stop<A.entry);assert.equal(B.side,'SELL');assert.equal(B.entry,r.day.lo);assert(B.stop>B.entry);
+assert.equal(I.predict(pump,now).call,'DO NOT BUY');
+console.log('PASS RSI oversold/overbought across timeframes says DO NOT chase, with bounce and breakdown scenarios');
+
+r=I.predict({...down,'5m':up['5m'],'1m':up['1m']},now);assert.equal(r.call,'CAUTION',r.reason);
+assert(r.scenarios.every(x=>x.dir>0?x.stop<x.entry:x.stop>x.entry));
+assert.equal(I.predict({...up,'30m':down['30m']},now).call,'CAUTION');
 const side=Object.fromEntries(I.FRAMES.map(f=>[f.tf,I.analyseFrame(series(160,f.ms,0,now))]));
 assert.equal(I.predict(side,now).call,'WAIT');
-console.log('PASS 15m against, missing 5m trigger, split 1H/30m and flat market all WAIT');
+console.log('PASS bounce against H1 or 30m against H1 is a CAUTION ZONE; flat H1 is WAIT');
+
+// Sharp drop, small rebound, slow drift to a lower low: price lower low with higher RSI = bullish divergence.
+const mk=moves=>{let c=200;return moves.map((m,i)=>{const o=c;c+=m;return {t:i*60000,ms:60000,o,h:Math.max(o,c)+0.05,l:Math.min(o,c)-0.05,c};});};
+const moves=[...Array(100).fill(0).map((_,i)=>i%2?0.1:-0.1),...Array(8).fill(-1),...Array(6).fill(0.5),...Array(10).fill(-0.4)];
+assert.equal(I.analyseFrame(mk(moves)).divergence,1);assert.equal(I.analyseFrame(mk(moves.map(x=>-x))).divergence,-1);
+assert.equal(I.analyseFrame(series(160,60000,1,now)).divergence,0);
+console.log('PASS RSI divergence: bullish and bearish cases found, quiet on a plain trend');
 
 assert.equal(I.predict(up,now+3*3600000).call,'DATA STALE');
 assert.equal(I.analyseFrame(series(50,60000,1,now)).ok,false);

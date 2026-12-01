@@ -27,6 +27,24 @@
     if(!Number.isFinite(src.spanA)||!Number.isFinite(src.spanB))return null;
     return {a:src.spanA,b:src.spanB,top:Math.max(src.spanA,src.spanB),bottom:Math.min(src.spanA,src.spanB)};
   }
+  // Wilder RSI(14) and ATR(14), as on the chart the method was read from.
+  function rsiSeries(bars,len=14){
+    const out=new Array(bars.length).fill(NaN);if(bars.length<=len)return out;
+    let g=0,l=0;for(let k=1;k<=len;k++){const ch=bars[k].c-bars[k-1].c;if(ch>0)g+=ch;else l-=ch;}
+    g/=len;l/=len;const val=()=>l===0?(g===0?50:100):100-100/(1+g/l);out[len]=val();
+    for(let k=len+1;k<bars.length;k++){const ch=bars[k].c-bars[k-1].c;g=(g*(len-1)+Math.max(ch,0))/len;l=(l*(len-1)+Math.max(-ch,0))/len;out[k]=val();}
+    return out;
+  }
+  function atr(bars,i,len=14){let s=0;for(let k=i-len+1;k<=i;k++){const p=bars[k-1].c,b=bars[k];s+=Math.max(b.h-b.l,Math.abs(b.h-p),Math.abs(b.l-p));}return s/len;}
+  // Regular RSI divergence: the last 5 bars make a new low (high) beyond bars 6-30 back, but RSI
+  // at that low (high) is higher (lower) than at the earlier one. +1 bullish, -1 bearish, 0 none.
+  function divergence(bars,r,i){
+    const ext=(from,to,lo)=>{let best=-1;for(let k=from;k<=to;k++)if(best<0||(lo?bars[k].l<bars[best].l:bars[k].h>bars[best].h))best=k;return best;};
+    const nl=ext(i-4,i,true),ol=ext(i-30,i-5,true),nh=ext(i-4,i,false),oh=ext(i-30,i-5,false);
+    if(bars[nl].l<bars[ol].l&&r[nl]>r[ol]+2)return 1;
+    if(bars[nh].h>bars[oh].h&&r[nh]<r[oh]-2)return -1;
+    return 0;
+  }
   function side(price,cloud){return price>cloud.top?1:price<cloud.bottom?-1:0;}
 
   // One timeframe: five standard Ichimoku checks, each +1 bull / -1 bear / 0 neutral.
@@ -56,47 +74,88 @@
       if(!breakout&&ca&&cb){const s1=side(bars[k].c,ca),s0=side(bars[k-1].c,cb);if(s1!==0&&s1!==s0)breakout={dir:s1,barsAgo:i-k};}
     }
     const k5=lines(bars,i-5).kijun;
+    const rsiArr=rsiSeries(bars),rsi=rsiArr[i];
+    const dayStart=Math.floor(bars[i].t/86400000)*86400000;let dayHigh=-Infinity,dayLow=Infinity;
+    for(let k=i;k>=0&&bars[k].t>=dayStart;k--){if(bars[k].h>dayHigh)dayHigh=bars[k].h;if(bars[k].l<dayLow)dayLow=bars[k].l;}
+    let swingHigh=-Infinity,swingLow=Infinity;for(let k=i;k>i-12;k--){swingHigh=Math.max(swingHigh,bars[k].h);swingLow=Math.min(swingLow,bars[k].l);}
     const trend=priceCloud>0&&score>=4?'STRONG BULL':priceCloud>0&&score>=2?'BULL':priceCloud<0&&score<=-4?'STRONG BEAR':priceCloud<0&&score<=-2?'BEAR':'NEUTRAL';
     return {ok:true,close,t:bars[i].t,ms:bars[i].ms,tenkan:L.tenkan,kijun:L.kijun,spanA:L.spanA,spanB:L.spanB,cloud,priceCloud,
-      checks,score,trend,cross,breakout,kijunFlat:Math.abs(L.kijun-k5)<1e-9,thickness:cloud.top-cloud.bottom};
+      checks,score,trend,cross,breakout,kijunFlat:Math.abs(L.kijun-k5)<1e-9,thickness:cloud.top-cloud.bottom,
+      rsi,atr:atr(bars,i),divergence:divergence(bars,rsiArr,i),dayHigh,dayLow,swingHigh,swingLow};
   }
 
   const bull=f=>f&&f.ok&&f.priceCloud>0&&f.score>=2,bear=f=>f&&f.ok&&f.priceCloud<0&&f.score<=-2;
+  const sgn=x=>x>0?1:x<0?-1:0;
 
-  // Combine 1m..1H. Higher timeframes set direction (1H + 30m), 15m must not oppose,
-  // 5m is the entry trigger. Alignment % is how much of the weighted checks agree, not a win rate.
+  // Method from Kalai's shared chat (XAUUSD, Jun 24): H1 is the big picture (price vs cloud),
+  // M15/M5 show the swing, M1 is the entry. RSI 30/70 decides whether the move is exhausted:
+  // with RSI oversold across timeframes "DO NOT SELL HERE" and offer Scenario A (bounce scalp)
+  // and Scenario B (continue after a break of the day low). When the lower timeframes bounce
+  // against H1 (RSI divergence, 5m/1m turning) it is a "CAUTION ZONE" with pullback and fade
+  // scenarios. Only a clean line-up gives a SELL/BUY bias with entry on an M1 rejection.
+  // Alignment % is how much of the weighted Ichimoku checks agree, not a win rate.
   function predict(frames,now=Date.now()){
     const by={};FRAMES.forEach(f=>{by[f.tf]=frames[f.tf];});
     const missing=FRAMES.filter(f=>!by[f.tf]?.ok).map(f=>f.label);
-    if(missing.length)return {call:'NO DATA',bias:0,alignment:0,reason:'Missing '+missing.join(', ')+' — '+(FRAMES.map(f=>by[f.tf]).find(x=>x&&!x.ok)?.reason||'no candles')};
+    if(missing.length)return {call:'NO DATA',bias:0,alignment:0,scenarios:[],factors:[],reason:'Missing '+missing.join(', ')+' — '+(FRAMES.map(f=>by[f.tf]).find(x=>x&&!x.ok)?.reason||'no candles')};
     const stale=FRAMES.filter(f=>now-(by[f.tf].t+by[f.tf].ms)>2*f.ms+120000).map(f=>f.label);
-    if(stale.includes('1H')||stale.includes('30m'))return {call:'DATA STALE',bias:0,alignment:0,reason:'Last closed '+stale.join(', ')+' candle is old (market closed or feed paused). No call.'};
+    if(stale.includes('1H')||stale.includes('30m'))return {call:'DATA STALE',bias:0,alignment:0,scenarios:[],factors:[],reason:'Last closed '+stale.join(', ')+' candle is old (market closed or feed paused). No call.'};
     const total=FRAMES.reduce((s,f)=>s+f.w,0);
     const bias=FRAMES.reduce((s,f)=>s+f.w*by[f.tf].score/5,0)/total;
     const alignment=Math.round(Math.abs(bias)*100);
     const h1=by['1h'],m30=by['30m'],m15=by['15m'],m5=by['5m'],m1=by['1m'];
-    const out={bias,alignment,stale};
-    const levels=dir=>{
-      const entry=m1.close;
-      let stop=m15.kijun;
-      if(dir>0&&!(stop<entry))stop=m15.cloud.bottom;
-      if(dir<0&&!(stop>entry))stop=m15.cloud.top;
+    const price=m1.close,day={hi:m15.dayHigh,lo:m15.dayLow},atr5=m5.atr,atr15=m15.atr;
+    const rsiTxt=f=>Number.isFinite(f.rsi)?'RSI '+Math.round(f.rsi):'RSI —';
+    const factors=[['H1 trend',h1.trend+' ('+(h1.priceCloud>0?'above':h1.priceCloud<0?'below':'inside')+' cloud, '+rsiTxt(h1)+')'],
+      ['30m',m30.trend+', '+rsiTxt(m30)],['M15',m15.trend+', '+rsiTxt(m15)+(m15.divergence?', '+(m15.divergence>0?'bullish':'bearish')+' RSI divergence':'')],
+      ['M5',m5.trend+', '+rsiTxt(m5)+(m5.divergence?', '+(m5.divergence>0?'bullish':'bearish')+' RSI divergence':'')],['M1',m1.trend+', '+rsiTxt(m1)]];
+    const out={bias,alignment,stale,factors,price,day};
+    const d=h1.priceCloud;
+    if(d===0)return {...out,call:'WAIT',lean:sgn(bias),scenarios:[],reason:'1H price is inside the cloud: no big-picture direction. Wait for a 1H close outside the cloud.'};
+    const up=d>0,trendName=up?'BUY':'SELL',counterName=up?'SELL':'BUY';
+    const extreme=f=>Number.isFinite(f.rsi)&&(up?f.rsi>70:f.rsi<30);
+    const dayEdge=up?day.hi:day.lo;
+    const nearEdge=Number.isFinite(dayEdge)&&atr15>0&&Math.abs(price-dayEdge)<=0.5*atr15;
+    const exhausted=[h1,m15,m5].filter(extreme).length>=2||(extreme(m5)&&nearEdge);
+    const plan=(dir,entry,stop,label,when)=>{
+      if(!Number.isFinite(entry)||!Number.isFinite(stop)||(dir>0?stop>=entry:stop<=entry))return null;
+      // A stop closer than half a 15m ATR is inside normal noise: widen it to that minimum.
+      if(Math.abs(entry-stop)<0.5*atr15)stop=entry-dir*0.5*atr15;
       const risk=Math.abs(entry-stop);
-      if(!(risk>0)||(dir>0?stop>=entry:stop<=entry))return null;
-      return {entry,stop,tp1:entry+dir*risk,tp2:entry+dir*2*risk,risk};
+      if(!(risk>0))return null;
+      return {dir,side:dir>0?'BUY':'SELL',label,when,entry,stop,tp1:entry+dir*risk,tp2:entry+dir*2*risk};
     };
-    for(const dir of [1,-1]){
-      const up=dir>0,name=up?'BUY':'SELL',htf=up?bull:bear,opp=up?bear:bull;
-      if(!(htf(h1)&&htf(m30)))continue;
-      if(opp(m15))return {...out,call:'WAIT',lean:dir,reason:'1H and 30m are '+(up?'bullish':'bearish')+' but 15m is against them. Wait for 15m to turn.'};
-      const trigger=(up?m5.priceCloud>0&&m5.checks[1].v>0:m5.priceCloud<0&&m5.checks[1].v<0)&&!opp(m1);
-      if(Math.abs(bias)<0.4||!trigger)return {...out,call:'WAIT',lean:dir,reason:name+' bias from 1H and 30m. Wait for 5m '+(up?'above':'below')+' the cloud with Tenkan '+(up?'above':'below')+' Kijun'+(opp(m1)?' and 1m to stop opposing':'')+'.'};
-      return {...out,call:name,lean:dir,levels:levels(dir),reason:'1H and 30m '+(up?'above':'below')+' the cloud, 15m not opposing, 5m '+(up?'above':'below')+' the cloud with Tenkan '+(up?'above':'below')+' Kijun.'};
+    const warn=[h1,m5].some(f=>Number.isFinite(f.rsi)&&(up?f.rsi>65:f.rsi<35))?' RSI is stretched on '+(Number.isFinite(h1.rsi)&&(up?h1.rsi>65:h1.rsi<35)?'H1':'M5')+': avoid over-leveraging.':'';
+    const swingEdge=up?m5.swingHigh:m5.swingLow;
+    if(exhausted){
+      const a=plan(-d,price,swingEdge+d*0.3*atr5,'Scenario A — '+counterName+' bounce scalp only','Only if M1 holds '+(up?'below the day high':'above the day low')+' and M1 RSI turns back '+(up?'below 70':'above 30')+'. Micro scalp, not a trend reversal.');
+      const b=plan(d,dayEdge,dayEdge-d*atr15,'Scenario B — continue '+trendName+' (wait)','Only after an M5 candle closes '+(up?'above the day high':'below the day low')+'.');
+      return {...out,call:'DO NOT '+trendName,lean:d,scenarios:[a,b].filter(Boolean),
+        reason:'H1 is '+(up?'bullish':'bearish')+' but RSI is '+(up?'overbought':'oversold')+' on '+[['H1',h1],['M15',m15],['M5',m5]].filter(x=>extreme(x[1])).map(x=>x[0]).join(', ')+(nearEdge?' near the day '+(up?'high':'low'):'')+'. A bounce is likely before the next leg: don\'t chase here.'};
     }
-    const lean=Math.abs(bias)>=0.2?Math.sign(bias):0;
-    const why=!h1.ok?'':h1.priceCloud===0?'1H price is inside the cloud':m30.priceCloud===0?'30m price is inside the cloud':
-      (bull(h1)&&bear(m30))||(bear(h1)&&bull(m30))?'1H and 30m disagree':'1H and 30m are not both clearly trending';
-    return {...out,call:'WAIT',lean,reason:why+'. No clean Ichimoku direction.'};
+    const div=[m15,m5].some(f=>f.divergence===-d);
+    const lowerAgainst=sgn(m5.score)===-d&&sgn(m1.score)===-d;
+    const m30Against=m30.priceCloud===-d;
+    if(div||lowerAgainst||m30Against){
+      const pull=up?Math.max(m5.kijun,m5.tenkan):Math.min(m5.kijun,m5.tenkan);
+      const aEntry=(up?pull<price:pull>price)?price:pull;
+      const a=plan(-d,aEntry,swingEdge+d*0.3*atr5,'Scenario A — '+counterName+' the pullback','Wait for M1 RSI to cool back to 50–55, then '+counterName+' near the 5m Tenkan/Kijun.');
+      const fade=up?Math.min(m15.kijun,m15.cloud.top):Math.max(m15.kijun,m15.cloud.bottom);
+      const bEntry=(up?fade<price:fade>price)?fade:price;
+      const b=plan(d,bEntry,bEntry-d*0.5*atr15,'Scenario B — '+trendName+' the rejection (risky)','Only if price fails at the 15m Kijun/cloud and M5 RSI rolls back '+(up?'up':'down')+'. Against the short-term move.');
+      const why=[div?(up?'bearish':'bullish')+' RSI divergence on '+[['M15',m15],['M5',m5]].filter(x=>x[1].divergence===-d).map(x=>x[0]).join('/'):'',lowerAgainst?'M5 and M1 have turned '+(up?'down':'up'):'',m30Against?'30m is on the other side of its cloud':''].filter(Boolean).join('; ');
+      return {...out,call:'CAUTION',lean:d,scenarios:[a,b].filter(Boolean),reason:'H1 is '+(up?'bullish':'bearish')+' but a '+(up?'pullback':'bounce')+' is active: '+why+'.'+warn};
+    }
+    const m5With=m5.priceCloud===d||sgn(m5.score)===d;
+    if(m5With&&!(up?bear(m15):bull(m15))){
+      const level=up?Math.min(price,m5.kijun):Math.max(price,m5.kijun);
+      const swing=up?m5.swingLow:m5.swingHigh;
+      const stop=swing-d*0.2*atr5;
+      const p=plan(d,level,stop,'Entry on M1 rejection','Wait for an M1 rejection candle at '+(up?'support':'resistance')+'. An M5 close beyond the stop invalidates the idea.');
+      if(p&&Number.isFinite(dayEdge)&&(up?dayEdge>p.entry:dayEdge<p.entry)&&Math.abs(dayEdge-p.entry)>=Math.abs(p.entry-p.stop))p.dayTarget=dayEdge;
+      return {...out,call:trendName,lean:d,scenarios:p?[p]:[],entryZone:[price,level],reason:'H1 '+(up?'above':'below')+' the cloud, M5 agrees, M15 not against, RSI not exhausted.'+warn};
+    }
+    return {...out,call:'WAIT',lean:d,scenarios:[],reason:'H1 is '+(up?'bullish':'bearish')+' but M5/M15 are not confirming yet. Wait for M5 to line up with H1.'};
   }
 
   root.KmrIchimoku={P,FRAMES,MIN_BARS,analyseFrame,predict,lines,cloudAt};
@@ -112,37 +171,46 @@
   async function candles(sym,tf){
     const now=Date.now();
     if(sym==='BTCUSD')return {bars:closed(await root.BtcFeed.candles(tf,LIMIT),now),source:'Coinbase BTC-USD'};
-    const sources=typeof root.metalHistorySources==='function'?root.metalHistorySources(sym).filter(s=>!s.reference):[];
+    // Check now is a user tap, so ask OKX directly (one retry) before the shared fallbacks, whose
+    // 60 s back-off can still be set by an unrelated background load.
+    const okx=typeof root.fetchOkxMetal==='function'?[{name:'OKX '+(sym==='XAUUSD'?'XAU':'XAG')+'/USDT perp',fn:(iv,lim)=>root.fetchOkxMetal(sym,iv,lim)}]:[];
+    const sources=[...okx,...okx,...(typeof root.metalHistorySources==='function'?root.metalHistorySources(sym).filter(s=>!s.reference):[])];
     let last;
-    for(const s of sources){try{const bars=closed(await s.fn(tf,LIMIT),now);if(bars.length>=MIN_BARS)return {bars,source:s.name};}catch(e){last=e;}}
+    for(const s of sources){try{const bars=closed(await s.fn(tf,LIMIT),now);if(bars.length>=MIN_BARS)return {bars,source:s.name};}catch(e){last=e;await new Promise(r=>setTimeout(r,800));}}
     throw last||Error('No metal candle source');
   }
   async function check(sym){
     if(busy[sym])return;busy[sym]=true;render();
     const frames={},sources=new Set();
-    await Promise.all(FRAMES.map(async f=>{
+    for(const f of FRAMES){ // one request at a time keeps us under the providers' rate limits
       try{const r=await candles(sym,f.tf);sources.add(r.source);frames[f.tf]=analyseFrame(r.bars);}
       catch(e){frames[f.tf]={ok:false,reason:(e&&e.message)||'Candle fetch failed'};}
-    }));
+    }
     state[sym]={at:Date.now(),frames,sources:[...sources],result:predict(frames)};
     busy[sym]=false;render();
   }
   const tone=v=>v>0?'ich-up':v<0?'ich-dn':'ich-flat';
   function frameRow(f,r){
-    if(!r||!r.ok)return '<tr><th>'+f.label+'</th><td colspan="6" class="ich-flat">'+esc(r?.reason||'—')+'</td></tr>';
-    const ev=[r.cross?(r.cross.dir>0?'TK bull cross':'TK bear cross')+' '+r.cross.barsAgo+'b ago':'',r.breakout?(r.breakout.dir>0?'Broke above cloud':'Broke below cloud')+' '+r.breakout.barsAgo+'b ago':'',r.kijunFlat?'Kijun flat':''].filter(Boolean).join(' · ');
+    if(!r||!r.ok)return '<tr><th>'+f.label+'</th><td colspan="7" class="ich-flat">'+esc(r?.reason||'—')+'</td></tr>';
+    const ev=[r.cross?(r.cross.dir>0?'TK bull cross':'TK bear cross')+' '+r.cross.barsAgo+'b ago':'',r.breakout?(r.breakout.dir>0?'Broke above cloud':'Broke below cloud')+' '+r.breakout.barsAgo+'b ago':'',r.kijunFlat?'Kijun flat':'',r.divergence?(r.divergence>0?'Bullish':'Bearish')+' RSI divergence':''].filter(Boolean).join(' · ');
     return '<tr><th>'+f.label+'</th><td class="'+tone(r.priceCloud===0?0:r.score)+'"><b>'+r.trend+'</b>'+(ev?'<small>'+esc(ev)+'</small>':'')+'</td>'+
-      r.checks.map(c=>'<td class="'+tone(c.v)+'" title="'+esc(c.label)+'">'+esc(c.text)+'</td>').join('')+'</tr>';
+      r.checks.map(c=>'<td class="'+tone(c.v)+'" title="'+esc(c.label)+'">'+esc(c.text)+'</td>').join('')+
+      '<td class="'+(r.rsi<30?'ich-dn':r.rsi>70?'ich-up':'ich-flat')+'">'+(Number.isFinite(r.rsi)?Math.round(r.rsi):'—')+'</td></tr>';
   }
   function resultHtml(sym,s){
-    const r=s.result,cls=r.call==='BUY'?'ich-up':r.call==='SELL'?'ich-dn':'ich-flat';
-    const lean=r.call==='WAIT'&&r.lean?(r.lean>0?' (leaning BUY)':' (leaning SELL)'):'';
-    let h='<div class="ich-call '+cls+'"><span class="ich-big">'+esc(r.call)+lean+'</span><span>Alignment '+r.alignment+'% '+(r.bias>0?'bullish':r.bias<0?'bearish':'')+'</span></div>';
+    const r=s.result,cls=r.call==='BUY'?'ich-up':r.call==='SELL'?'ich-dn':r.call==='CAUTION'||r.call.startsWith('DO NOT')?'ich-warn':'ich-flat';
+    const lean=r.call==='WAIT'&&r.lean?(r.lean>0?' · H1 bullish':' · H1 bearish'):'';
+    let h='<div class="ich-call '+cls+'"><span class="ich-big">'+esc(r.call==='CAUTION'?'CAUTION ZONE':r.call==='BUY'||r.call==='SELL'?r.call+' bias':r.call)+lean+'</span><span>Alignment '+r.alignment+'% '+(r.bias>0?'bullish':r.bias<0?'bearish':'')+'</span></div>';
     h+='<p class="ich-why">'+esc(r.reason)+'</p>';
-    if(r.levels)h+='<p class="ich-lv">Reference levels (not orders): entry ≈ <b>'+fmt(sym,r.levels.entry)+'</b> · invalidation <b>'+fmt(sym,r.levels.stop)+'</b> (15m Kijun/cloud) · 1R <b>'+fmt(sym,r.levels.tp1)+'</b> · 2R <b>'+fmt(sym,r.levels.tp2)+'</b></p>';
-    h+='<div class="ich-tbl"><table><thead><tr><th>TF</th><th>Trend</th><th>Cloud</th><th>TK</th><th>Kijun</th><th>Chikou</th><th>Future</th></tr></thead><tbody>'+
+    if(r.day&&Number.isFinite(r.day.lo))h+='<p class="ich-lv">Price <b>'+fmt(sym,r.price)+'</b> · day low <b>'+fmt(sym,r.day.lo)+'</b> · day high <b>'+fmt(sym,r.day.hi)+'</b> (UTC day)</p>';
+    for(const p of r.scenarios||[]){
+      h+='<div class="ich-scn"><b class="'+(p.dir>0?'ich-up':'ich-dn')+'">'+esc(p.label)+'</b><p>'+esc(p.when)+'</p><p>'+p.side+' entry ≈ <b>'+fmt(sym,p.entry)+'</b>'+
+        (r.entryZone&&Math.abs(r.entryZone[0]-r.entryZone[1])>0?' (zone '+fmt(sym,Math.min(...r.entryZone))+' – '+fmt(sym,Math.max(...r.entryZone))+')':'')+
+        ' · SL <b>'+fmt(sym,p.stop)+'</b> · TP1 <b>'+fmt(sym,p.tp1)+'</b> · TP2 <b>'+fmt(sym,p.tp2)+'</b>'+(p.dayTarget?' · day '+(p.dir>0?'high':'low')+' <b>'+fmt(sym,p.dayTarget)+'</b>':'')+'</p></div>';
+    }
+    h+='<div class="ich-tbl"><table><thead><tr><th>TF</th><th>Trend</th><th>Cloud</th><th>TK</th><th>Kijun</th><th>Chikou</th><th>Future</th><th>RSI</th></tr></thead><tbody>'+
       FRAMES.map(f=>frameRow(f,s.frames[f.tf])).join('')+'</tbody></table></div>';
-    h+='<p class="ich-foot">Checked '+new Date(s.at).toLocaleTimeString()+' on closed candles · '+esc(s.sources.join(', ')||'no source')+(r.stale?.length?' · stale: '+esc(r.stale.join(', ')):'')+'. Ichimoku 9/26/52, shift 26. Analysis only, not a promise of profit.</p>';
+    h+='<p class="ich-foot">Checked '+new Date(s.at).toLocaleTimeString()+' on closed candles · '+esc(s.sources.join(', ')||'no source')+(r.stale?.length?' · stale: '+esc(r.stale.join(', ')):'')+'. Ichimoku 9/26/52 shift 26, RSI 14. Reference levels, not orders. Analysis only, not a promise of profit.</p>';
     return h;
   }
   function render(){
@@ -157,7 +225,7 @@
   function open(){render();}
   document.addEventListener('click',e=>{
     const b=e.target.closest&&e.target.closest('[data-ich-check]');if(b)check(b.dataset.ichCheck);
-    if(e.target.closest&&e.target.closest('#ichCheckAll'))Object.keys(NAMES).forEach(check);
+    if(e.target.closest&&e.target.closest('#ichCheckAll'))(async()=>{for(const sym of Object.keys(NAMES))await check(sym);})();
   });
   root.KmrIchimoku.open=open;root.KmrIchimoku.check=check;
 })(typeof window!=='undefined'?window:globalThis);
