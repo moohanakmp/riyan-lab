@@ -736,6 +736,7 @@ body{background:
   <button class="tab" data-tab="session" onclick="showTab('session',this)"><span class="tab-ic"><i class="bi bi-clock" aria-hidden="true"></i></span><span class="tab-lbl">Sessions</span><i class="tab-ripple"></i></button>
   <button class="tab" data-tab="flow" onclick="showTab('flow',this)"><span class="tab-ic"><i class="bi bi-water" aria-hidden="true"></i></span><span class="tab-lbl">Flow</span><i class="tab-ripple"></i></button>
   <button class="tab" data-tab="manual" onclick="showTab('manual',this)"><span class="tab-ic"><i class="bi bi-compass" aria-hidden="true"></i></span><span class="tab-lbl">Trade Planner</span><i class="tab-ripple"></i></button>
+  <button class="tab" data-tab="ichimoku" onclick="showTab('ichimoku',this)"><span class="tab-ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M7 18h10a4 4 0 0 0 .5-7.97A6 6 0 0 0 6.2 9.2 4.5 4.5 0 0 0 7 18z"/></svg></span><span class="tab-lbl">Ichimoku</span><i class="tab-ripple"></i></button>
   <button class="tab" data-tab="research" onclick="showTab('research',this)"><span class="tab-ic"><i class="bi bi-search" aria-hidden="true"></i></span><span class="tab-lbl">Research</span><i class="tab-ripple"></i></button>
   <button class="tab" data-tab="analytics" onclick="showTab('analytics',this)"><span class="tab-ic"><i class="bi bi-graph-up" aria-hidden="true"></i></span><span class="tab-lbl">Strategy Lab</span><i class="tab-ripple"></i></button>
   <button class="tab" data-tab="pnl" onclick="showTab('pnl',this)" id="pnlTabBtn"><span class="tab-ic"><i class="bi bi-wallet2" aria-hidden="true"></i></span><span class="tab-lbl">Performance</span><i class="tab-ripple"></i></button>
@@ -926,6 +927,15 @@ body{background:
     <div class="sec-ttl" style="margin-bottom:8px">🧭 Manual Analysis</div>
     <details class="workspace-explainer"><summary>How manual analysis works</summary><div class="notice">On-demand lookup — <b>never counted in Dashboard or P&L</b>. Tap Analyze and <b>Engine v3</b> gives you a full plan every time: entry (market, or a limit at the pullback when price is stretched), stop beyond structure, TP1 / TP2 / TP3 with the reason for each, your $ risk, and the price that proves the idea wrong. It's graded <b>✓ CONFIRMED</b> only when all 12 safety gates pass; otherwise <b>⚠ LOWER CONFIDENCE</b> with exactly what a disciplined trader would wait for.</div></details>
     <div id="manualContainer"></div>
+  </div>
+</div>
+
+<!-- ICHIMOKU: on-demand 1m/5m/15m/30m/1H cloud read for XAU, XAG, BTC (ichimoku.js). Read-only analysis. -->
+<div id="tic" style="display:none">
+  <div class="sig-wrap">
+    <div class="sec-ttl" style="margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:8px"><span>☁ Ichimoku Cloud Check</span><button class="anal-refresh" id="ichCheckAll" type="button">Check all</button></div>
+    <details class="workspace-explainer"><summary>How the cloud check works</summary><div class="notice">Tap <b>Check now</b> to read the last <b>closed</b> 1m, 5m, 15m, 30m and 1H candles with Ichimoku 9/26/52 and RSI 14, following your chart method: <b>H1</b> sets the big picture (price above or below the cloud), <b>30m/M15/M5</b> show the swing and <b>M1</b> is the entry. If RSI is oversold/overbought across timeframes it says <b>DO NOT SELL/BUY HERE</b> with Scenario A (bounce scalp) and Scenario B (continue after the day low/high breaks). If the lower timeframes bounce against H1 (RSI divergence, M5 and M1 turning) it is a <b>CAUTION ZONE</b> with pullback and rejection scenarios. Only a clean line-up gives a <b>SELL/BUY bias</b> with entry on an M1 rejection. <b>Alignment %</b> shows how many weighted Ichimoku checks agree; it is not a win rate. Levels are references, not orders, and nothing here opens a trade or counts in P&amp;L.</div></details>
+    <div id="ichimokuContainer"></div>
   </div>
 </div>
 
@@ -1435,6 +1445,7 @@ function applyRoleUI(){
     if(t==='session')visible=hasAccess('session');
     if(t==='flow'||t==='volumeTrap')visible=hasAccess('flow');
     if(t==='manual')visible=hasAccess('manual');
+    if(t==='ichimoku')visible=hasAccess('analysis');
     if(t==='research')visible=hasAccess('research');
     if(t==='analytics')visible=hasAccess('analytics');
     if(t==='info')visible=hasAccess('info');
@@ -1764,7 +1775,7 @@ function showToday(module,opts={}){
   if(opts.chart&&hasAccess('chart'))todayChartOpen=true;
   if(!todayModuleAllowed(todayModule))todayModule=Object.keys(TODAY_PANEL).find(todayModuleAllowed)||null;
   try{if(todayModule)localStorage.setItem('kmr_today_module',todayModule);}catch(e){}
-  ['tdb','tp','tc','ts','tsc','th','tan','tse','tfl','tvt','tma','tre','tay','ti','tad','tpn','tbk','tag','tof'].forEach(id=>{const el=document.getElementById(id);if(el)el.style.display='none';});
+  ['tdb','tp','tc','ts','tsc','th','tan','tse','tfl','tvt','tma','tic','tre','tay','ti','tad','tpn','tbk','tag','tof'].forEach(id=>{const el=document.getElementById(id);if(el)el.style.display='none';});
   document.body.classList.add('today-view');document.body.dataset.todayModule=todayModule||'';
   const show=id=>{const el=document.getElementById(id);if(el)el.style.display='block';return el;};
   if(hasAccess('dashboard'))show('tdb');
@@ -1806,6 +1817,7 @@ function showTab(n,el){
   if(n==='session'&&!hasAccess('session'))return showNoAccess('session');
   if((n==='flow'||n==='volumeTrap')&&!hasAccess('flow'))return showNoAccess('flow');
   if(n==='manual'&&!hasAccess('manual'))return showNoAccess('manual');
+  if(n==='ichimoku'&&!hasAccess('analysis'))return showNoAccess('analysis');
   if(n==='research'&&!hasAccess('research'))return showNoAccess('research');
   if(n==='analytics'&&!hasAccess('analytics'))return showNoAccess('analytics');
   if(n==='info'&&!hasAccess('info'))return showNoAccess('info');
@@ -1817,8 +1829,8 @@ function showTab(n,el){
   // Single-page layout: Home, Markets, Prices, Signals, Low Profit, Volume Trap and Analysis live on Today.
   if(n==='today'||TODAY_MERGED.includes(n))return showToday(TODAY_MODULE_OF[n]||null,{chart:n==='chart'});
   document.body.classList.remove('today-view');
-  ['tdb','tp','tc','ts','tsc','th','tan','tse','tfl','tvt','tma','tre','tay','ti','tad','tpn','tbk','tag','tof'].forEach(id=>{const el=document.getElementById(id);if(el)el.style.display='none';});
-  const panel=document.getElementById({dashboard:'tdb',prices:'tp',chart:'tc',signals:'ts',scalp:'tsc',history:'th',analysis:'tan',session:'tse',flow:'tfl',volumeTrap:'tvt',manual:'tma',research:'tre',analytics:'tay',admin:'tad',broker:'tbk',info:'ti',pnl:'tpn',agents:'tag',office:'tof'}[n]);
+  ['tdb','tp','tc','ts','tsc','th','tan','tse','tfl','tvt','tma','tic','tre','tay','ti','tad','tpn','tbk','tag','tof'].forEach(id=>{const el=document.getElementById(id);if(el)el.style.display='none';});
+  const panel=document.getElementById({dashboard:'tdb',prices:'tp',chart:'tc',signals:'ts',scalp:'tsc',history:'th',analysis:'tan',session:'tse',flow:'tfl',volumeTrap:'tvt',manual:'tma',ichimoku:'tic',research:'tre',analytics:'tay',admin:'tad',broker:'tbk',info:'ti',pnl:'tpn',agents:'tag',office:'tof'}[n]);
   panel.style.display='block';
   panel.classList.remove('tab-fade');void panel.offsetWidth;panel.classList.add('tab-fade');
   magicPop(el);
@@ -1843,6 +1855,7 @@ function showTab(n,el){
   if(n==='broker'&&typeof renderBrokerPanel==='function')renderBrokerPanel();
   if(n==='agents'&&window.KmrAgents)KmrAgents.open();
   if(n==='office'&&window.KmrOffice)KmrOffice.open();
+  if(n==='ichimoku'&&window.KmrIchimoku)KmrIchimoku.open();
   // Staggered entrance for whatever's now visible — deliberately runs AFTER the tab-specific
   // render calls above (so it catches the freshly-populated content), and only on this one
   // navigation moment. The periodic refreshes that follow (5-8s later) never call this, so
@@ -2606,7 +2619,7 @@ function feedStatus(sym){
 }
 function renderFeedStatus(){
   const states=SYMS.map(sym=>({sym,...feedStatus(sym)}));
-  for(const id of ['tdb','tp','tc','ts','tsc','th','tan','tse','tfl','tvt','tma','tre','tay','ti','tpn']){
+  for(const id of ['tdb','tp','tc','ts','tsc','th','tan','tse','tfl','tvt','tma','tic','tre','tay','ti','tpn']){
     const panel=document.getElementById(id);if(!panel||panel.style.display==='none')continue;
     let note=panel.querySelector('[data-feed-status]');
     if(!note){note=document.createElement('details');note.className='notice';note.dataset.feedStatus='';note.append(document.createElement('summary'),document.createElement('div'));panel.prepend(note);}
@@ -7180,6 +7193,7 @@ initAuth();
 <script src="orbital-ui.js?v=20261126-today" defer></script>
 <script src="agents.js?v=20261130-mictest" defer></script>
 <script src="office.js?v=20261126-lead" defer></script>
+<script src="ichimoku.js?v=20261201-ichimoku" defer></script>
 <script src="command.js?v=20261127-cmd" defer></script>
 <script src="push-client.js?v=20261126-lead" defer></script>
 <script src="/background-client.js?v=20261113-settings-adopt"></script>

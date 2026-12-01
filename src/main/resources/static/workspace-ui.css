@@ -572,3 +572,18 @@ body:not(.today-view) .today-chart-bar{display:none}
 .ag-mictest{margin:10px 0 4px}.ag-mictest #agentMicTest{margin-top:8px}
 .ag-meter{height:10px;border-radius:999px;background:#13223d;overflow:hidden;border:1px solid #22304a}
 .ag-meter i{display:block;height:100%;width:0;background:linear-gradient(90deg,#22c55e,#facc15,#ef4444);transition:width .08s linear}
+/* Ichimoku cloud check */
+#tic .ich-call{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px 12px;padding:10px 12px;border-radius:10px;border:1px solid var(--orbit-line,#283a5c);margin-bottom:8px}
+#tic .ich-big{font-size:18px;font-weight:800;letter-spacing:-.02em}
+#tic .ich-call.ich-up{background:#0f2f24;border-color:#2e7d5b}#tic .ich-call.ich-dn{background:#341720;border-color:#8a3a4a}#tic .ich-call.ich-flat{background:#111d33}
+#tic .ich-up{color:#5fd39a}#tic .ich-dn{color:#ff7b86}#tic .ich-flat{color:#9fb2d2}
+#tic .ich-why,#tic .ich-lv{margin:0 0 8px;font-size:12px;line-height:1.6}
+#tic .ich-tbl{overflow-x:auto;max-width:100%}
+#tic .ich-tbl table{border-collapse:collapse;width:100%;min-width:560px;font-size:11px}
+#tic .ich-tbl th,#tic .ich-tbl td{padding:6px 7px!important;border-bottom:1px solid #1f2f4d;text-align:left;vertical-align:top;line-height:1.35}
+#tic .ich-tbl thead th{color:#8398bd;font-weight:600}
+#tic .ich-tbl td small{display:block;color:#8398bd;font-size:10px;margin-top:2px}
+#tic .ich-foot{margin:8px 0 0;font-size:10px;line-height:1.5;color:#8398bd}
+#tic .ich-warn{color:#ffc46b}#tic .ich-call.ich-warn{background:#33270f;border-color:#8a6a2e}
+#tic .ich-scn{border:1px solid #1f2f4d;border-radius:9px;padding:8px 10px;margin:0 0 8px;font-size:12px;line-height:1.55}
+#tic .ich-scn p{margin:3px 0 0}
