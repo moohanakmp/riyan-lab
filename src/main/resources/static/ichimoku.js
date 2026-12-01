@@ -27,7 +27,7 @@
     if(!Number.isFinite(src.spanA)||!Number.isFinite(src.spanB))return null;
     return {a:src.spanA,b:src.spanB,top:Math.max(src.spanA,src.spanB),bottom:Math.min(src.spanA,src.spanB)};
   }
-  // Wilder RSI(14) and ATR(14), as on the chart the method was read from.
+  // Wilder RSI(14) as on the chart; ATR(14) is a simple mean of true range the method was read from.
   function rsiSeries(bars,len=14){
     const out=new Array(bars.length).fill(NaN);if(bars.length<=len)return out;
     let g=0,l=0;for(let k=1;k<=len;k++){const ch=bars[k].c-bars[k-1].c;if(ch>0)g+=ch;else l-=ch;}
@@ -81,7 +81,7 @@
     const trend=priceCloud>0&&score>=4?'STRONG BULL':priceCloud>0&&score>=2?'BULL':priceCloud<0&&score<=-4?'STRONG BEAR':priceCloud<0&&score<=-2?'BEAR':'NEUTRAL';
     return {ok:true,close,t:bars[i].t,ms:bars[i].ms,tenkan:L.tenkan,kijun:L.kijun,spanA:L.spanA,spanB:L.spanB,cloud,priceCloud,
       checks,score,trend,cross,breakout,kijunFlat:Math.abs(L.kijun-k5)<1e-9,thickness:cloud.top-cloud.bottom,
-      rsi,atr:atr(bars,i),divergence:divergence(bars,rsiArr,i),dayHigh,dayLow,swingHigh,swingLow};
+      recent:bars.slice(-20).map(k=>({t:k.t,ms:k.ms,h:k.h,l:k.l})),rsi,atr:atr(bars,i),divergence:divergence(bars,rsiArr,i),dayHigh,dayLow,swingHigh,swingLow};
   }
 
   const bull=f=>f&&f.ok&&f.priceCloud>0&&f.score>=2,bear=f=>f&&f.ok&&f.priceCloud<0&&f.score<=-2;
@@ -104,14 +104,19 @@
     const bias=FRAMES.reduce((s,f)=>s+f.w*by[f.tf].score/5,0)/total;
     const alignment=Math.round(Math.abs(bias)*100);
     const h1=by['1h'],m30=by['30m'],m15=by['15m'],m5=by['5m'],m1=by['1m'];
-    const price=m1.close,day={hi:m15.dayHigh,lo:m15.dayLow},atr5=m5.atr,atr15=m15.atr;
+    const price=m1.close,atr5=m5.atr,atr15=m15.atr;
+    // Day range from closed 15m bars, extended by the 5m and 1m bars closed after the last 15m bar.
+    const day={hi:m15.dayHigh,lo:m15.dayLow},dayStart=Math.floor(m15.t/86400000)*86400000;
+    for(const [f,after] of [[m5,m15.t+m15.ms],[m1,Math.max(m15.t+m15.ms,m5.t+m5.ms)]])for(const k of f.recent||[])
+      if(k.t>=after&&Math.floor(k.t/86400000)*86400000===dayStart){day.hi=Math.max(day.hi,k.h);day.lo=Math.min(day.lo,k.l);}
     const rsiTxt=f=>Number.isFinite(f.rsi)?'RSI '+Math.round(f.rsi):'RSI —';
     const factors=[['H1 trend',h1.trend+' ('+(h1.priceCloud>0?'above':h1.priceCloud<0?'below':'inside')+' cloud, '+rsiTxt(h1)+')'],
       ['30m',m30.trend+', '+rsiTxt(m30)],['M15',m15.trend+', '+rsiTxt(m15)+(m15.divergence?', '+(m15.divergence>0?'bullish':'bearish')+' RSI divergence':'')],
       ['M5',m5.trend+', '+rsiTxt(m5)+(m5.divergence?', '+(m5.divergence>0?'bullish':'bearish')+' RSI divergence':'')],['M1',m1.trend+', '+rsiTxt(m1)]];
     const out={bias,alignment,stale,factors,price,day};
-    const d=h1.priceCloud;
-    if(d===0)return {...out,call:'WAIT',lean:sgn(bias),scenarios:[],reason:'1H price is inside the cloud: no big-picture direction. Wait for a 1H close outside the cloud.'};
+    const d=bull(h1)?1:bear(h1)?-1:0;
+    if(d===0)return {...out,call:'WAIT',lean:sgn(bias),scenarios:[],reason:h1.priceCloud===0?'1H price is inside the cloud: no big-picture direction. Wait for a 1H close outside the cloud.':
+      '1H is '+(h1.priceCloud>0?'above':'below')+' the cloud but its Tenkan/Kijun/Chikou disagree (H1 NEUTRAL). Wait for H1 to line up.'};
     const up=d>0,trendName=up?'BUY':'SELL',counterName=up?'SELL':'BUY';
     const extreme=f=>Number.isFinite(f.rsi)&&(up?f.rsi>70:f.rsi<30);
     const dayEdge=up?day.hi:day.lo;
@@ -123,9 +128,11 @@
       if(Math.abs(entry-stop)<0.5*atr15)stop=entry-dir*0.5*atr15;
       const risk=Math.abs(entry-stop);
       if(!(risk>0))return null;
-      return {dir,side:dir>0?'BUY':'SELL',label,when,entry,stop,tp1:entry+dir*risk,tp2:entry+dir*2*risk};
+      const far=atr15>0&&Math.abs(entry-price)>3*atr15;
+      return {dir,side:dir>0?'BUY':'SELL',label:label+(far?' (far from price)':''),when,entry,stop,tp1:entry+dir*risk,tp2:entry+dir*2*risk};
     };
-    const warn=[h1,m5].some(f=>Number.isFinite(f.rsi)&&(up?f.rsi>65:f.rsi<35))?' RSI is stretched on '+(Number.isFinite(h1.rsi)&&(up?h1.rsi>65:h1.rsi<35)?'H1':'M5')+': avoid over-leveraging.':'';
+    const stretched=[['H1',h1],['M5',m5]].filter(([,f])=>Number.isFinite(f.rsi)&&(up?f.rsi>65:f.rsi<35)).map(x=>x[0]);
+    const warn=stretched.length?' RSI is stretched on '+stretched.join(' and ')+': avoid over-leveraging.':'';
     const swingEdge=up?m5.swingHigh:m5.swingLow;
     if(exhausted){
       const a=plan(-d,price,swingEdge+d*0.3*atr5,'Scenario A — '+counterName+' bounce scalp only','Only if M1 holds '+(up?'below the day high':'above the day low')+' and M1 RSI turns back '+(up?'below 70':'above 30')+'. Micro scalp, not a trend reversal.');
@@ -139,7 +146,7 @@
     if(div||lowerAgainst||m30Against){
       const pull=up?Math.max(m5.kijun,m5.tenkan):Math.min(m5.kijun,m5.tenkan);
       const aEntry=(up?pull<price:pull>price)?price:pull;
-      const a=plan(-d,aEntry,swingEdge+d*0.3*atr5,'Scenario A — '+counterName+' the pullback','Wait for M1 RSI to cool back to 50–55, then '+counterName+' near the 5m Tenkan/Kijun.');
+      const a=plan(-d,aEntry,swingEdge+d*0.3*atr5,'Scenario A — '+counterName+' the pullback',(up?'Wait for M1 RSI to recover to 45–50, then ':'Wait for M1 RSI to cool back to 50–55, then ')+counterName+' near the 5m Tenkan/Kijun.');
       const fade=up?Math.min(m15.kijun,m15.cloud.top):Math.max(m15.kijun,m15.cloud.bottom);
       const bEntry=(up?fade<price:fade>price)?fade:price;
       const b=plan(d,bEntry,bEntry-d*0.5*atr15,'Scenario B — '+trendName+' the rejection (risky)','Only if price fails at the 15m Kijun/cloud and M5 RSI rolls back '+(up?'up':'down')+'. Against the short-term move.');
@@ -151,9 +158,11 @@
       const level=up?Math.min(price,m5.kijun):Math.max(price,m5.kijun);
       const swing=up?m5.swingLow:m5.swingHigh;
       const stop=swing-d*0.2*atr5;
-      const p=plan(d,level,stop,'Entry on M1 rejection','Wait for an M1 rejection candle at '+(up?'support':'resistance')+'. An M5 close beyond the stop invalidates the idea.');
+      const why='Wait for an M1 rejection candle at '+(up?'support':'resistance')+'. An M5 close beyond the stop invalidates the idea.';
+      const p=plan(d,level,stop,'Entry on M1 rejection',why)||plan(d,price,stop,'Entry on M1 rejection',why);
+      if(!p)return {...out,call:'WAIT',lean:d,scenarios:[],reason:'H1 and M5 agree but price is already beyond the recent M5 swing: no clean stop. Wait for a pullback.'};
       if(p&&Number.isFinite(dayEdge)&&(up?dayEdge>p.entry:dayEdge<p.entry)&&Math.abs(dayEdge-p.entry)>=Math.abs(p.entry-p.stop))p.dayTarget=dayEdge;
-      return {...out,call:trendName,lean:d,scenarios:p?[p]:[],entryZone:[price,level],reason:'H1 '+(up?'above':'below')+' the cloud, M5 agrees, M15 not against, RSI not exhausted.'+warn};
+      return {...out,call:trendName,lean:d,scenarios:[p],entryZone:[price,p.entry],reason:'H1 '+(up?'above':'below')+' the cloud, M5 agrees, M15 not against, RSI not exhausted.'+warn};
     }
     return {...out,call:'WAIT',lean:d,scenarios:[],reason:'H1 is '+(up?'bullish':'bearish')+' but M5/M15 are not confirming yet. Wait for M5 to line up with H1.'};
   }
@@ -182,12 +191,18 @@
   async function check(sym){
     if(busy[sym])return;busy[sym]=true;render();
     const frames={},sources=new Set();
-    for(const f of FRAMES){ // one request at a time keeps us under the providers' rate limits
-      try{const r=await candles(sym,f.tf);sources.add(r.source);frames[f.tf]=analyseFrame(r.bars);}
-      catch(e){frames[f.tf]={ok:false,reason:(e&&e.message)||'Candle fetch failed'};}
-    }
-    state[sym]={at:Date.now(),frames,sources:[...sources],result:predict(frames)};
-    busy[sym]=false;render();
+    try{
+      for(const f of FRAMES){ // one request at a time keeps us under the providers' rate limits
+        try{const r=await candles(sym,f.tf);sources.add(r.source);frames[f.tf]=analyseFrame(r.bars);}
+        catch(e){frames[f.tf]={ok:false,reason:(e&&e.message)||'Candle fetch failed'};}
+      }
+      let result=predict(frames);
+      // OKX/Binance metal perps trade 24/7, so their candles stay fresh when spot gold/silver is shut.
+      if(sym!=='BTCUSD'&&typeof root.isMetalsMarketOpen==='function'&&!root.isMetalsMarketOpen())
+        result={...result,call:'MARKET CLOSED',lean:0,scenarios:[],entryZone:null,reason:'Spot '+(sym==='XAUUSD'?'gold':'silver')+' is closed. The table shows the perp candles for reference only; no call.'};
+      state[sym]={at:Date.now(),frames,sources:[...sources],result};
+    }catch(e){state[sym]={at:Date.now(),frames,sources:[...sources],result:{call:'NO DATA',bias:0,alignment:0,scenarios:[],reason:'Check failed: '+((e&&e.message)||'error')}};}
+    finally{busy[sym]=false;render();}
   }
   const tone=v=>v>0?'ich-up':v<0?'ich-dn':'ich-flat';
   function frameRow(f,r){
@@ -210,7 +225,7 @@
     }
     h+='<div class="ich-tbl"><table><thead><tr><th>TF</th><th>Trend</th><th>Cloud</th><th>TK</th><th>Kijun</th><th>Chikou</th><th>Future</th><th>RSI</th></tr></thead><tbody>'+
       FRAMES.map(f=>frameRow(f,s.frames[f.tf])).join('')+'</tbody></table></div>';
-    h+='<p class="ich-foot">Checked '+new Date(s.at).toLocaleTimeString()+' on closed candles · '+esc(s.sources.join(', ')||'no source')+(r.stale?.length?' · stale: '+esc(r.stale.join(', ')):'')+'. Ichimoku 9/26/52 shift 26, RSI 14. Reference levels, not orders. Analysis only, not a promise of profit.</p>';
+    h+='<p class="ich-foot">Checked '+new Date(s.at).toLocaleTimeString()+' on closed candles · '+esc(s.sources.join(', ')||'no source')+(r.stale?.length?' · stale: '+esc(r.stale.join(', ')):'')+(s.sources.length>1?' · ⚠ timeframes came from different sources, levels may be offset':'')+'. Ichimoku 9/26/52 shift 26, RSI 14. Reference levels, not orders. Analysis only, not a promise of profit.</p>';
     return h;
   }
   function render(){

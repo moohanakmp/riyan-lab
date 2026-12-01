@@ -42,7 +42,14 @@ assert(r.scenarios.every(x=>x.dir>0?x.stop<x.entry:x.stop>x.entry));
 assert.equal(I.predict({...up,'30m':down['30m']},now).call,'CAUTION');
 const side=Object.fromEntries(I.FRAMES.map(f=>[f.tf,I.analyseFrame(series(160,f.ms,0,now))]));
 assert.equal(I.predict(side,now).call,'WAIT');
-console.log('PASS bounce against H1 or 30m against H1 is a CAUTION ZONE; flat H1 is WAIT');
+// H1 below the cloud but its other lines bullish (score 0) is NEUTRAL: no direction.
+const h1n={...down['1h'],score:0,trend:'NEUTRAL'};r=I.predict({...down,'1h':h1n},now);assert.equal(r.call,'WAIT');assert.match(r.reason,/NEUTRAL/);
+r=I.predict({...up,'5m':down['5m'],'1m':down['1m']},now);assert.equal(r.call,'CAUTION');assert.match(r.scenarios[0].when,/45–50/);
+console.log('PASS bounce against H1 or 30m against H1 is a CAUTION ZONE; flat or NEUTRAL H1 is WAIT');
+// A new low made after the last closed 15m bar must move the day low.
+const m1low={...down['1m'],recent:[{t:down['15m'].t+down['15m'].ms+60000,ms:60000,h:0,l:down['15m'].dayLow-50}]};
+assert.equal(I.predict({...down,'1m':m1low},now).day.lo,down['15m'].dayLow-50);
+console.log('PASS day low/high include 5m and 1m bars closed after the last 15m bar');
 
 // Sharp drop, small rebound, slow drift to a lower low: price lower low with higher RSI = bullish divergence.
 const mk=moves=>{let c=200;return moves.map((m,i)=>{const o=c;c+=m;return {t:i*60000,ms:60000,o,h:Math.max(o,c)+0.05,l:Math.min(o,c)-0.05,c};});};
