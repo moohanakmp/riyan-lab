@@ -47,4 +47,24 @@ class MetalHistoryTest {
   for(String query:new String[]{"instId=BTC-USDT-SWAP&bar=15m&limit=300","instId=XAU-USDT-SWAP&bar=15m&limit=301","instId=XAU-USDT-SWAP&bar=15m&limit=300&callback=x","instId=XAU-USDT-SWAP&bar=15m&limit=300&bar=1m","instId=XAU-USDT-SWAP&bar=15m&limit=300&after=-1"})
    assertThrows(RuntimeException.class,()->MarketDataController.allowed(base+query));
  }
+ private ArrayNode idx(long time,String confirmed){return json.createArrayNode().add(""+time).add("100").add("102").add("99").add("101").add(confirmed);}
+ @Test void spotIndexCandlesKeepConfirmedBarsAndPaginate(){
+  var bars=MetalHistory.normalizeIndex(json.createArrayNode().add(idx(t,"1")).add(idx(t-ms,"1")).add(idx(t+ms,"0")),ms,t+2*ms,"XAU-USD",json);
+  assertEquals(2,bars.size());assertEquals(101,bars.get(1).path("c").asDouble());assertTrue(bars.get(0).path("source").asText().contains("spot index"));
+  var bad=idx(t,"1");bad.set(2,json.getNodeFactory().textNode("98"));
+  assertThrows(RuntimeException.class,()->MetalHistory.normalizeIndex(json.createArrayNode().add(bad),ms,t+ms,"XAU-USD",json));
+  var market=mock(MarketDataController.class);var first=json.createArrayNode();var second=json.createArrayNode();
+  long now=System.currentTimeMillis()/ms*ms;
+  for(int i=0;i<100;i++){first.add(idx(now-i*ms,i==0?"0":"1"));second.add(idx(now-(100+i)*ms,"1"));}
+  when(market.publicData(anyString())).thenAnswer(call->{String url=call.getArgument(0);assertTrue(url.contains("index-candles?instId=XAG-USD"));return ResponseEntity.ok(json.createObjectNode().put("code","0").set("data",url.contains("after=")?second:first).toString());});
+  var feed=new MetalHistory(null,market,json);var out=feed.spotCandles("XAGUSD","15m",160);
+  assertEquals(160,out.size());assertEquals(now-ms,out.get(159).path("t").asLong());
+  assertThrows(RuntimeException.class,()->feed.spotCandles("XAUUSD","15m",301));
+  String base="https://www.okx.com/api/v5/market/index-candles?";
+  assertNotNull(MarketDataController.allowed(base+"instId=XAU-USD&bar=5m&limit=100"));
+  assertNotNull(MarketDataController.allowed(base+"instId=XAG-USD&bar=1H&limit=100&after="+t));
+  for(String q:new String[]{"instId=XAU-USDT-SWAP&bar=5m&limit=100","instId=BTC-USD&bar=5m&limit=100","instId=XAU-USD&bar=5m&limit=300","instId=XAU-USD&bar=5m&limit=100&x=1"})
+   assertThrows(RuntimeException.class,()->MarketDataController.allowed(base+q));
+  assertThrows(RuntimeException.class,()->MarketDataController.allowed("https://www.okx.com/api/v5/market/candles?instId=XAU-USD&bar=5m&limit=300"));
+ }
 }
