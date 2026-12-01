@@ -107,3 +107,16 @@ console.log('PASS stale 1H/30m, short history and missing frames give no call');
   o=opt(c,/Option 2/);within(o.entry,3586,3590,'dec1 breakdown');within(o.stop,3595,3601,'dec1 breakdown SL');
 }
 console.log('PASS chat examples on real spot candles: Jun 24 SELL / DO NOT SELL / CAUTION and Dec 1 SELL give the chat\'s calls and nearby levels');
+// The chat's calls must hold across the minutes around each example, not just one pinned minute.
+{
+  const ms={'1m':60000,'5m':300000,'15m':900000,'30m':1800000,'1h':3600000};
+  const load=f=>{const raw=JSON.parse(fs.readFileSync(__dirname+'/fixtures/'+f,'utf8'));const out={};for(const tf in raw)out[tf]=raw[tf].map(([t,o,h,l,c])=>({t,ms:ms[tf],o,h,l,c,complete:true}));return out;};
+  const jun=load('ichimoku-xau-2026-06-24.json'),dec=load('ichimoku-xau-2026-12-01.json');
+  const hold=(H,from,to,call)=>{let n=0,ok=0;for(let T=Date.parse(from);T<=Date.parse(to);T+=60000){const fr={};for(const f of I.FRAMES)fr[f.tf]=I.analyseFrame(H[f.tf].filter(k=>k.t+k.ms<=T).slice(-160));n++;if(I.predict(fr,T).call===call)ok++;}
+    assert(ok/n>=0.9,call+' held only '+ok+'/'+n+' minutes from '+from);};
+  hold(jun,'2026-06-24T01:30:00Z','2026-06-24T01:50:00Z','SELL');
+  hold(jun,'2026-06-24T02:40:00Z','2026-06-24T02:49:00Z','DO NOT SELL');
+  hold(jun,'2026-06-24T13:45:00Z','2026-06-24T14:00:00Z','CAUTION');
+  hold(dec,'2026-12-01T16:00:00Z','2026-12-01T16:00:00Z','SELL');
+}
+console.log('PASS chat calls hold for at least 90% of the minutes around each Jun 24 example');
