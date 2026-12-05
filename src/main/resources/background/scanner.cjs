@@ -15,11 +15,11 @@ function extract(name,kind='function'){
   }
   throw Error('Cannot parse shared strategy '+name);
 }
-const names=['ema','rsi','atr','swingLevels','emaSeries','macd','kmrAdx','kmrPivots','kmrStructure','kmrVolumePressure','kmrSweep','kmrTfBias','kmrTfFlat','kmrSmartScan','ev2txt','kmrTradePlan','kmrClosed','kmrIstHour','kmrNewsEvents','calendarReady','kmrScan','getCandles','computeSignal','orderBlocks','calcPos','computeVolSpike','marketEvidenceSnapshot','paperAccountRisk','autoEntryCheck','evaluateSignals','recordSignal','autoWickCheck','checkOutcome','isMetalsMarketOpen','istDayKey','scalpToday','bbAt','aggMinutes','scalpClosed15m','kmrLevelZones','kmrLevelSetup','kmrOrderBlockSetup','kmrBreakRetestSetup','kmrLevelPlan','scalpScan','scalpLevels','scalpCtx','scalpEvaluate','scalpOpen','scalpClose','scalpCheckRange','scalpCandleCheck','scalpManageAll','fmtP','freshQuote'];
+const names=['ema','rsi','atr','swingLevels','emaSeries','macd','kmrAdx','kmrPivots','kmrStructure','kmrVolumePressure','kmrSweep','kmrTfBias','kmrTfFlat','kmrSession','kmrVolMultiple','kmrLessonValue','kmrSmartScan','ev2txt','kmrTradePlan','kmrClosed','kmrIstHour','kmrNewsEvents','calendarReady','kmrScan','getCandles','computeSignal','orderBlocks','calcPos','computeVolSpike','marketEvidenceSnapshot','paperAccountRisk','autoEntryCheck','evaluateSignals','recordSignal','autoWickCheck','checkOutcome','isMetalsMarketOpen','istDayKey','scalpToday','bbAt','aggMinutes','scalpClosed15m','kmrLevelZones','kmrLevelSetup','kmrOrderBlockSetup','kmrBreakRetestSetup','kmrLevelPlan','scalpScan','scalpLevels','scalpCtx','scalpEvaluate','scalpOpen','scalpClose','scalpCheckRange','scalpCandleCheck','scalpManageAll','fmtP','freshQuote'];
 const paper=fs.readFileSync(path.join(root,'paper-engine.js'),'utf8');
 const source=fs.readFileSync(path.join(root,'trading-core.js'),'utf8')+'\n'+
  fs.readFileSync(path.join(root,'market-context.js'),'utf8')+'\n'+
- ['ASSETS','ICONS','SIG_TUNE','SPREAD','PAPER_LIMITS','SCALP_DEF'].map(n=>extract(n,'const')).join('\n')+'\n'+
+ ['ASSETS','ICONS','SIG_TUNE','KMR_LESSON_BOUNDS','SPREAD','PAPER_LIMITS','SCALP_DEF'].map(n=>extract(n,'const')).join('\n')+'\n'+
  names.filter(n=>n!=='freshQuote').map(n=>extract(n)).join('\n')+'\n'+paper.match(/function freshQuote\([^\n]+/)[0];
 function normalize(raw,ms,now,coinbase){
   if(!Array.isArray(raw))return [];
@@ -49,6 +49,8 @@ async function scan(job){
  vm.runInContext(source+`\n
  const SYMS=Object.keys(ASSETS),CAPITAL=100,LOT_HIGH=.02,LOT_MED=.01,SIGNAL_COOLDOWN_MS=180000;
  let currentUser={username:job.username,role:job.role},alertsEnabled=false;
+ // ATLAS lessons Kalai approved (agent_lessons, APPROVED), per asset. Same map the browser loads.
+ let AGENT_LESSONS=job.lessons&&typeof job.lessons==='object'?job.lessons:{};
  let prices={},quoteAt={},ohlcData={},scalpData={},scalpState={},marketTrend={},volSpike={},mtfTrend={};
  let calendarCache=job.calendar||null,calendarCacheAt=job.calendarAt||0,calendarHealth={expiresAt:job.expiresAt||calendarCacheAt+30*60e3};
  let signalHistory=job.history.filter(x=>x.type!=='low-profit').map(x=>x.record),scalpHist=job.history.filter(x=>x.type==='low-profit').map(x=>x.record);

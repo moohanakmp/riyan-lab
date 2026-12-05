@@ -660,7 +660,7 @@ body{background:
 .hero-prev{width:100%;height:90px;border-radius:12px;border:1px dashed rgba(255,255,255,.15);background:rgba(255,255,255,.03) center/cover no-repeat;margin:8px 0;display:flex;align-items:center;justify-content:center;font-size:10px;color:var(--dim)}
 
 </style>
-<link rel="stylesheet" href="/workspace-ui.css?v=20261130-mictest">
+<link rel="stylesheet" href="/workspace-ui.css?v=20261205-atlas">
 <link rel="preload" as="video" href="happy.mp4" type="video/mp4"><link rel="preload" as="video" href="bull.mp4" type="video/mp4"><link rel="preload" as="video" href="bear.mp4" type="video/mp4">
 </head>
 <body>
@@ -1166,6 +1166,16 @@ body{background:
       <ol class="ag-tasks" id="agentTasks"></ol>
       <p class="sc-dim" id="agentPlanMeta"></p>
     </section>
+    <section class="ag-plan" id="atlasLearn" aria-label="Atlas trader calls and weekly lessons" hidden>
+      <div class="ag-plan-head"><h2 class="sec-ttl" style="margin:0">Atlas · trader calls</h2><span class="ag-pill" id="atlasCallsAt">Loading…</span></div>
+      <div class="al-calls" id="atlasCalls"></div>
+      <p class="sc-dim" id="atlasCallsNote"></p>
+      <div class="ag-plan-head al-gap"><h2 class="sec-ttl" style="margin:0">Atlas · weekly lessons</h2><span class="ag-pill" id="atlasWeek">—</span></div>
+      <ul class="ag-notes" id="atlasReview"></ul>
+      <ol class="al-lessons" id="atlasLessons"></ol>
+      <div class="ag-actions"><button type="button" class="ag-btn" id="atlasRunBtn" hidden>Run review now</button></div>
+      <p class="sc-dim" id="atlasLearnNote"></p>
+    </section>
     <div class="ag-grid" id="agentGrid"></div>
     <section class="ag-plan" id="agentAlways" aria-label="Background scanning and alerts">
       <h2 class="sec-ttl" style="margin:0 0 8px">Always-on scanning and alerts</h2>
@@ -1298,6 +1308,10 @@ const LOT_HIGH=0.02, LOT_MED=0.01;
 // on the well-established relative-volatility relationship between the three, not a
 // backtest — watch the History/P&L tabs over the next 1-2 weeks and nudge these further
 // once real win-rate data comes in; that's the only way to truly dial in the exact numbers.
+// Approved ATLAS lessons per asset, loaded from /api/v1/agents/lessons/active by lessons.js
+// (the server scanner gets the same map from the database). Empty = the engine's own rules.
+let AGENT_LESSONS={};
+function setAgentLessons(v){AGENT_LESSONS=v&&typeof v==='object'&&!Array.isArray(v)?v:{};}
 const SIG_TUNE={
   XAUUSD:{atrMin:0.05, atrMax:0.60, rsiBuyLo:45, rsiBuyHi:62, rsiSellLo:38, rsiSellHi:55, bodyMin:0.40, srPct:0.006, rsiHardHi:78, rsiHardLo:22},
   XAGUSD:{atrMin:0.08, atrMax:1.10, rsiBuyLo:42, rsiBuyHi:64, rsiSellLo:36, rsiSellHi:58, bodyMin:0.35, srPct:0.009, rsiHardHi:80, rsiHardLo:20},
@@ -2403,6 +2417,26 @@ function kmrTfFlat(c,limit=0.2){
   const gap=Math.abs(a-b)/A;
   return{flat:gap<limit,gap};
 }
+// Trading session of a UTC time, same buckets as ATLAS on the server (LeadAgent.session).
+function kmrSession(t){const h=new Date(t).getUTCHours();return h<7?'Asia':h<12?'London':h<16?'London / New York overlap':h<21?'New York':'Rollover';}
+// Volatility multiple: latest 14-bar average true range vs the average of the 100 bars before
+// it (1.0 = normal, 1.5 = moves 50% bigger than usual). Null without enough history.
+function kmrVolMultiple(c){
+  if(!c||c.length<60)return null;
+  const n=c.length,tr=i=>Math.max(c[i].h-c[i].l,Math.abs(c[i].h-c[i-1].c),Math.abs(c[i].l-c[i-1].c));
+  let recent=0,base=0,bn=0;
+  for(let i=n-14;i<n;i++)recent+=tr(i);
+  for(let i=Math.max(1,n-114);i<n-14;i++){base+=tr(i);bn++;}
+  return bn&&base>0?(recent/14)/(base/bn):null;
+}
+// ATLAS weekly lessons that Kalai approved for one asset (Agents tab). A lesson can add a
+// stand-aside rule or move a gate inside fixed bounds. News, rollover, live-price and paper
+// risk limits are never loosened by a lesson.
+const KMR_LESSON_BOUNDS={maxExt:[0.8,2.0],adxMin:[18,30],maxVolx:[1.1,3],minScore:[70,90],newsBuffer:[30,120]};
+function kmrLessonValue(lz,key,dflt){
+  const v=Number(lz?.[key]),b=KMR_LESSON_BOUNDS[key];
+  return Number.isFinite(v)&&b?Math.min(b[1],Math.max(b[0],v)):dflt;
+}
 // Core: candles15 = CLOSED 15m candles; h1/h4 = higher timeframe candles; ctx gives
 // tune, order blocks, news events, current IST hour, live price and whether the asset is
 // a metal (rollover filter).
@@ -2410,7 +2444,8 @@ function kmrSmartScan(candles15,h1,h4,ctx){
   const out={gates:[],factors:[],score:0,dir:null,tier:null};
   const c=candles15;
   if(!c||c.length<60){out.reason='Collecting candle history';out.wait='Needs ~60 closed 15m candles';return out;}
-  const tune=ctx.tune;
+  const tune=ctx.tune,lz=ctx.lessons||null;
+  const extMax=kmrLessonValue(lz,'maxExt',1.6),adxMin=kmrLessonValue(lz,'adxMin',20),minScore=kmrLessonValue(lz,'minScore',70);
   const C=c.map(k=>k.c),last=c[c.length-1],price=last.c;
   const e20=ema(C,20),e50=ema(C,50),e200=C.length>=200?ema(C,200):null;
   const atrV=atr(c)||price*0.001,atrPct=atrV/price*100;
@@ -2437,11 +2472,12 @@ function kmrSmartScan(candles15,h1,h4,ctx){
   if(led4h)gate('lead15',st.state===want,`15m structure ${st.state} — ${st.state===want?'confirms':'does not yet confirm'} the 4H`,`4H-led trades need 15m ${dir==='BUY'?'higher highs & lows':'lower highs & lows'} first`);
   const volOk=atrPct>=tune.atrMin&&atrPct<=tune.atrMax;
   gate('vol',volOk,`Volatility ${atrPct.toFixed(2)}% ${volOk?'in':'outside'} this asset's normal ${tune.atrMin}–${tune.atrMax}% band`,atrPct>tune.atrMax?'Wait for the volatility spike to calm down':'Market too quiet — wait for participation');
-  const trending=!dmi||dmi.adx>=20;
-  gate('adx',trending,dmi?`ADX ${dmi.adx.toFixed(0)} — ${dmi.adx>=25?'strong trend':dmi.adx>=20?'trend present':'ranging/choppy market'}`:'ADX not ready',`Ranging market — trend signals whipsaw here. Wait for ADX > 20`);
+  const trending=!dmi||dmi.adx>=adxMin;
+  gate('adx',trending,dmi?`ADX ${dmi.adx.toFixed(0)} — ${dmi.adx>=25?'strong trend':dmi.adx>=adxMin?'trend present':'ranging/choppy market'}${adxMin!==20?` (ATLAS lesson: min ${adxMin})`:''}`:'ADX not ready',`Ranging market — trend signals whipsaw here. Wait for ADX > ${adxMin}`);
   const extension=dir&&e20?sgn*(price-e20)/atrV:0;
-  const notChasing=extension<=1.6;
-  gate('ext',notChasing,dir?`Price ${extension.toFixed(1)}× ATR ${dir==='BUY'?'above':'below'} EMA20 — ${notChasing?'not overextended':'overextended, chasing'}`:'Extension check',dir&&e20?`Wait for a pullback toward EMA20 ≈ ${e20.toFixed(ctx.dec)}`:'');
+  const notChasing=extension<=extMax;
+  out.extension=dir&&e20?extension:null;
+  gate('ext',notChasing,dir?`Price ${extension.toFixed(1)}× ATR ${dir==='BUY'?'above':'below'} EMA20 — ${notChasing?'not overextended':'overextended, chasing'}${extMax!==1.6?` (ATLAS lesson: max ${extMax}×)`:''}`:'Extension check',dir&&e20?`Wait for a pullback toward EMA20 ≈ ${e20.toFixed(ctx.dec)}`:'');
   // Chasing = a big BODY moving in the trade direction. A long WICK (hammer / shooting
   // star) is a rejection, which is exactly the entry a trader wants, so wicks don't count.
   const dirBody=dir?sgn*(last.c-last.o):0;
@@ -2485,6 +2521,18 @@ function kmrSmartScan(candles15,h1,h4,ctx){
   const patternTrigger=!!(dir&&evidence?.ready&&evidence.entryData&&evidence.volumeReady&&(dir==='BUY'?evidence.triggerBuy:evidence.triggerSell));
   gate('trigger',rejection||closeWith||patternTrigger,patternTrigger&&!rejection&&!closeWith?'Trigger: confirmed '+evidence.patterns.find(p=>p.confirmed&&p.dir===dir)?.name:rejection?'Trigger: rejection wick':closeWith?'Trigger: candle closed in trade direction':'No trigger candle yet','Wait for a rejection wick or a candle that closes in the trade direction');
   gate('struct',st.state!==(dir==='BUY'?'BEAR':'BULL'),`15m structure ${st.state}`,'15m structure is against the higher timeframe — wait for it to turn');
+  // ── ATLAS LESSONS (approved by Kalai): extra stand-aside rules for this asset ──
+  const session=kmrSession(ctx.now),volx=kmrVolMultiple(c);
+  out.session=session;out.volx=volx;
+  if(lz){
+    if(Array.isArray(lz.skipSessions)&&lz.skipSessions.includes(session))gate('lesson',false,`ATLAS lesson: no Auto entries in the ${session} session for this asset`,'Wait for the next session');
+    if(lz.requireAligned&&led4h)gate('lesson',false,'ATLAS lesson: 4H-led entries are off for this asset — 1H and 4H must agree','Wait for the 1H to turn with the 4H');
+    const vmax=kmrLessonValue(lz,'maxVolx',null);
+    if(vmax!=null&&volx!=null&&volx>=vmax)gate('lesson',false,`ATLAS lesson: volatility ${volx.toFixed(1)}× normal — this asset stands aside at ${vmax}× or more`,'Wait for volatility to calm down');
+    const buf=kmrLessonValue(lz,'newsBuffer',null);
+    const near=buf!=null&&(ctx.events||[]).find(ev=>Math.abs(ev.ts-ctx.now)<=buf*60000);
+    if(near)gate('lesson',false,`ATLAS lesson: high-impact news ${ev2txt(near,ctx.now)} — this asset stands aside ${buf} min either side`,`Wait until ${buf} min after the release`);
+  }
 
   // ── SCORED FACTORS (0–100): how GOOD the setup is, once it's allowed at all ──
   const f=(pts,max,label)=>{out.factors.push({pts,max,label,pass:pts>=max*0.6});return pts;};
@@ -2514,9 +2562,11 @@ function kmrSmartScan(candles15,h1,h4,ctx){
   out.score=Math.max(0,Math.min(100,Math.round(s)));
   const allGates=out.gates.every(g=>g.ok);
   out.gatesOk=allGates;
-  out.tier=allGates&&out.score>=84&&!led4h?'HIGH':allGates&&out.score>=70?'MED':null;
+  out.minScore=minScore;
+  out.tier=allGates&&out.score>=Math.max(84,minScore)&&!led4h?'HIGH':allGates&&out.score>=minScore?'MED':null;
   const firstFail=out.gates.find(g=>!g.ok);
   out.reason=firstFail?firstFail.label:out.tier?`${out.tier} setup — ${out.score}/100`:`Setup quality ${out.score}/100 — needs 70+`;
+  if(!firstFail&&!out.tier&&minScore!==70)out.reason=`Setup quality ${out.score}/100 — ATLAS lesson needs ${minScore}+`;
   out.wait=firstFail?firstFail.wait:out.tier?'':(out.factors.filter(x=>!x.pass).map(x=>x.label).slice(0,2).join(' · ')||'Wait for more confluence');
   return out;
 }
@@ -2605,7 +2655,7 @@ function kmrScan(sym,candles){
   const c=candles||kmrClosed(getCandles(sym));
   return kmrSmartScan(c,kmrClosed(ohlcData[sym]['1h']),kmrClosed(ohlcData[sym]['4h']),{
     tune:SIG_TUNE[sym]||SIG_TUNE.XAUUSD,obs:orderBlocks(sym),events:kmrNewsEvents(),newsReady:calendarReady(),
-    now:Date.now(),istHour:kmrIstHour(),isMetal:sym!=='BTCUSD',dec:ASSETS[sym].dec});
+    now:Date.now(),istHour:kmrIstHour(),isMetal:sym!=='BTCUSD',dec:ASSETS[sym].dec,lessons:AGENT_LESSONS[sym]||null});
 }
 const KMR_VOL_SOURCE=new Proxy({},{get:(_,sym)=>sym==='BTCUSD'?'Coinbase BTC/USD traded volume':metalRaw[sym]?.analysisOnly?`${metalSrc[sym]} · futures contracts, not spot/broker volume`:`${metalSrc[sym]||'History unavailable'}${metalRaw[sym]?' traded volume':''}${/PAXG/.test(metalSrc[sym]||'')?' (token proxy, not spot-gold volume)':''}`});
 function feedStatus(sym){
@@ -5491,7 +5541,7 @@ function signalQuality(sig,sym){
     const sm=sig.quoteUnavailable&&sig.smart?{...sig.smart,gatesOk:false,tier:null,gates:[quoteGate,...sig.smart.gates]}:sig.smart,score=sm?sm.score:sig.smartScore;
     const gk=k=>sm?sm.gates.find(g=>g.key===k):null;
     const c=(lbl,g)=>[lbl,g==null||g.advisory?'warn':g.ok?'ok':'bad'];
-    const names={htf:'HTF',adx:'TREND',vol:'VOLATILITY',ext:'NO CHASE',spike:'NO SPIKE',rsi:'RSI',news:'NEWS',roll:'ROLLOVER',volm:'VOLUME',value:'VALUE',trigger:'TRIGGER',struct:'STRUCTURE',quote:'LIVE PRICE'};
+    const names={lesson:'ATLAS LESSON',htf:'HTF',adx:'TREND',vol:'VOLATILITY',ext:'NO CHASE',spike:'NO SPIKE',rsi:'RSI',news:'NEWS',roll:'ROLLOVER',volm:'VOLUME',value:'VALUE',trigger:'TRIGGER',struct:'STRUCTURE',quote:'LIVE PRICE'};
     const chips=sm?[[sm.tier?sm.dir:'WAIT',sm.tier?'ok':'warn'],...sm.gates.map(g=>c(names[g.key]||g.key.toUpperCase(),g))]:[[sig.state,'ok'],['ENGINE v3','ok']];
     // A failed required gate means NO ENTRY, so the headline score must not read like an
     // A+ trade. The factor score is kept as setupScore and the meter says what blocked it.
@@ -5781,7 +5831,8 @@ async function recordSignal(sym,sig,pos,manual){
     posUnits:pos.posUnits,lot:pos.lot,volLevel:pos.volLevel,atrPct:pos.atrPct,slUsd:pos.slUsd,tpUsd:pos.tpUsd,
     riskPct:pos.riskPct,rr:pos.rr,confidence:sig.confidence,
     score:sig.score,total:sig.total,conditions:sig.conditions||[],mtf:sig.mtf||{},
-    smartScore:sig.smart?sig.smart.score:null,marketEvidence:marketEvidenceSnapshot(sig.smart?.evidence),why:sig.smart?{zone:sig.smart.valueZone,buyPct:sig.smart.vp&&sig.smart.vp.ok?Math.round(sig.smart.vp.buyPct):null,adx:sig.smart.adx?Math.round(sig.smart.adx.adx):null,led4h:!!sig.smart.led4h}:null,
+    smartScore:sig.smart?sig.smart.score:null,marketEvidence:marketEvidenceSnapshot(sig.smart?.evidence),why:sig.smart?{zone:sig.smart.valueZone,buyPct:sig.smart.vp&&sig.smart.vp.ok?Math.round(sig.smart.vp.buyPct):null,adx:sig.smart.adx?Math.round(sig.smart.adx.adx):null,led4h:!!sig.smart.led4h,
+      ext:sig.smart.extension!=null?Math.round(sig.smart.extension*100)/100:null,volx:sig.smart.volx!=null?Math.round(sig.smart.volx*100)/100:null,session:sig.smart.session||null}:null,
     outcome:'OPEN',exitPrice:null,exitTimeStr:null,pnlUsd:null,pnlPct:null,
     timeStr:new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'}),
     dateStr:new Date().toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'2-digit'})};
@@ -7192,6 +7243,7 @@ initAuth();
 <button id="riyanSyncBtn" type="button" onclick="riyanConnect()" style="position:fixed;bottom:8px;right:8px;z-index:9999;padding:7px 11px;border-radius:15px;background:#284f72;color:white;border:1px solid #8ac8e7;font-size:11px">☁ DB Sync</button>
 <script src="orbital-ui.js?v=20261126-today" defer></script>
 <script src="agents.js?v=20261130-mictest" defer></script>
+<script src="lessons.js?v=20261205-atlas" defer></script>
 <script src="office.js?v=20261126-lead" defer></script>
 <script src="ichimoku.js?v=20261201-ichimoku" defer></script>
 <script src="command.js?v=20261127-cmd" defer></script>
