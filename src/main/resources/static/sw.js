@@ -1,4 +1,4 @@
-const CACHE='riyan-lab-v34-usd-index-chart';
+const CACHE='riyan-lab-v35-atlas-lessons';
 const ASSETS=['/','/index.html','/manifest.json'];
 self.addEventListener('install',event=>{
   event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(ASSETS)).then(()=>self.skipWaiting()));

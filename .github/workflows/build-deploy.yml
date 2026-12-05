@@ -79,6 +79,7 @@ jobs:
           node scripts/check-scanner-names.cjs
           node scripts/check-today.cjs
           node scripts/check-agents.cjs
+          node scripts/check-atlas-learning.cjs
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: build

@@ -6,7 +6,7 @@ const assert=require('node:assert/strict'),vm=require('node:vm');
 const {extract}=require('../src/main/resources/background/scanner.cjs');
 const bars=n=>Array.from({length:n},(_,i)=>({t:i*900000,o:100,h:100.6,l:99.4,c:100,v:100}));
 const ctx=vm.createContext({Math,Number,MarketContext:undefined});
-vm.runInContext(extract('SIG_TUNE','const')+'\n'+['ema','atr','kmrTfFlat','kmrSmartScan','ev2txt'].map(n=>extract(n)).join('\n'),ctx);
+vm.runInContext(extract('SIG_TUNE','const')+'\n'+extract('KMR_LESSON_BOUNDS','const')+'\n'+['ema','atr','kmrTfFlat','kmrSession','kmrVolMultiple','kmrLessonValue','kmrSmartScan','ev2txt'].map(n=>extract(n)).join('\n'),ctx);
 // Real ema/atr feed kmrTfFlat; the 15m engine helpers are stubbed to a clean, passing setup.
 function setup({b1,b4,flat,st,dir}){
  Object.assign(ctx,{

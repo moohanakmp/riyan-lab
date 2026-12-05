@@ -44,7 +44,7 @@ public class LeadAgent {
 
     void run(Instant now)throws Exception{
         LocalDate day=now.atZone(IST).toLocalDate();
-        ObjectNode snap=snapshot(now);
+        ObjectNode snap=marketSnapshot(now);
         var calendar=feeds.calendarStatus();
         // Briefing: written on the first cycle of the IST day, refreshed every 15 minutes.
         var existing=jdbc.queryForList("SELECT extract(epoch FROM updated_at)*1000 AS at,market::text AS market FROM agent_briefings WHERE day=?",day);
@@ -76,10 +76,10 @@ public class LeadAgent {
         catch(Exception e){return true;}
     }
     /** The scanner's latest snapshot, or ATLAS's own (at most every 15 min) when a browser owns every account. */
-    private ObjectNode snapshot(Instant now){
+    ObjectNode marketSnapshot(Instant now){
         long t=now.toEpochMilli();
         if(scanner.lastSnapshot()!=null&&t-scanner.lastSnapshotAt()<5*60_000L)return scanner.lastSnapshot();
-        if(ownSnapshot==null||t-ownSnapshotAt>=15*60_000L){ownSnapshot=feeds.snapshot();ownSnapshotAt=t;}
+        synchronized(this){if(ownSnapshot==null||t-ownSnapshotAt>=15*60_000L){ownSnapshot=feeds.snapshot();ownSnapshotAt=t;}}
         return ownSnapshot;
     }
     private JsonNode yesterdayMarket(LocalDate day){

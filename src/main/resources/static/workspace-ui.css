@@ -587,3 +587,30 @@ body:not(.today-view) .today-chart-bar{display:none}
 #tic .ich-warn{color:#ffc46b}#tic .ich-call.ich-warn{background:#33270f;border-color:#8a6a2e}
 #tic .ich-scn{border:1px solid #1f2f4d;border-radius:9px;padding:8px 10px;margin:0 0 8px;font-size:12px;line-height:1.55}
 #tic .ich-scn p{margin:3px 0 0}
+
+/* ATLAS trader calls and weekly lessons (lessons.js) */
+.al-gap{margin-top:16px}
+.al-calls{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px}
+.al-call{padding:12px;border-radius:12px;background:#0a1222;border:1px solid #22304a;border-left:3px solid #64748b}
+.al-call.al-signal{border-left-color:#4ade80}.al-call.al-lean{border-left-color:#fbbf24}.al-call.al-closed{border-left-color:#7cc4ff}.al-call.al-stand-aside{border-left-color:#94a3b8}
+.al-call header{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.al-call header b{font-size:15px;color:#e6eeff}
+.al-chip{font-size:10px;font-weight:700;letter-spacing:.04em;padding:3px 8px;border-radius:999px;background:#13223d;color:#bcd0ee;text-transform:uppercase}
+.al-signal .al-chip{background:#0f3a26;color:#4ade80}.al-lean .al-chip{background:#43260b;color:#fbbf24}.al-closed .al-chip{background:#0f2e52;color:#7cc4ff}
+.al-px{margin-left:auto;font:600 13px var(--mono,ui-monospace,monospace);color:#dbe6ff}
+.al-head{margin:0 0 6px;color:#e6eeff;font-size:13px;font-weight:600;line-height:1.45}
+.al-why{margin:0 0 6px;padding-left:18px;color:#bcd0ee;font-size:12.5px;line-height:1.5}
+.al-small{margin:4px 0;color:#9fb3d6;font-size:12px;line-height:1.45}
+.al-plan{margin-top:8px;padding:8px;border-radius:10px;background:#0d1628;border:1px solid #1d2a44}
+.al-plan-ttl{margin:0 0 6px;font-size:11px;font-weight:700;color:#bcd0ee;text-transform:uppercase;letter-spacing:.04em}
+.al-plan dl{display:grid;grid-template-columns:repeat(3,auto 1fr);gap:4px 8px;margin:0;font-size:12px}
+.al-plan dt{color:#7f93b8}.al-plan dd{margin:0;font-family:var(--mono,ui-monospace,monospace);color:#e6eeff}
+.al-lessons{list-style:none;margin:0 0 8px;padding:0;display:grid;gap:8px}
+.al-l{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;padding:10px;border-radius:10px;background:#0a1222;border:1px solid #1d2a44;color:#dbe6ff;font-size:13px}
+.al-l .ag-st{grid-row:1;align-self:start;height:auto}
+.al-l .ag-ev{grid-column:2;color:#9fb3d6;font-size:12px;overflow-wrap:anywhere}
+.al-act{grid-column:2;display:flex;gap:8px;flex-wrap:wrap}
+.al-act .ag-btn{min-height:34px}
+.al-st-SUGGESTED{background:#0f2e52;color:#7cc4ff}.al-st-APPROVED{background:#0f3a26;color:#4ade80}.al-st-REJECTED,.al-st-EXPIRED,.al-st-RETIRED{background:#1e293b;color:#94a3b8}
+.al-warn{font-size:11px;color:#fbbf24}
+.al-lz{color:#c4b5fd}

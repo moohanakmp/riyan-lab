@@ -28,10 +28,10 @@ public class BackgroundScanner {
     @Value("${app.background.enabled:true}") private boolean enabled;
     @Value("${app.background.node:node}") private String node;
     public BackgroundScanner(JdbcTemplate jdbc,ObjectMapper json,BackgroundFeeds feeds,PaperTradingService paper,RecordController records){this.jdbc=jdbc;this.json=json;this.feeds=feeds;this.paper=paper;this.records=records;}
-    private synchronized Path runtime()throws Exception{
+    synchronized Path runtime()throws Exception{
         if(runtime!=null)return runtime;
         Path folder=Files.createTempDirectory("riyan-scanner-");Files.createDirectories(folder.resolve("static"));Files.createDirectories(folder.resolve("background"));
-        for(String file:List.of("static/index.html","static/trading-core.js","static/paper-engine.js","static/market-context.js","background/scanner.cjs"))
+        for(String file:List.of("static/index.html","static/trading-core.js","static/paper-engine.js","static/market-context.js","background/scanner.cjs","background/weekly-review.cjs"))
             try(var input=new ClassPathResource(file).getInputStream()){Files.copy(input,folder.resolve(file));}
         runtime=folder;return folder;
     }
@@ -66,6 +66,8 @@ public class BackgroundScanner {
         ObjectNode config=settings.isEmpty()?legacyConfig(identity.username()):(ObjectNode)json.readTree(settings.getFirst());
         job.set("config",config.path("scalp").isObject()?config.path("scalp"):config);
         job.put("allowEntries",!settings.isEmpty());
+        // ATLAS lessons an admin approved (Agents tab). Read every cycle so an approval or retirement applies within a minute.
+        job.set("lessons",AtlasLearning.activeLessons(jdbc,json));
         job.put("basketEnabled",config.path("basketModeVersion").asInt()==2&&config.path("basketEnabled").asBoolean());
         Boolean openBasket=jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM basket_scalp_positions WHERE created_by=? AND status='OPEN')",Boolean.class,identity.username());
         if(Boolean.TRUE.equals(openBasket))job.put("basketActive",true);
