@@ -34,6 +34,14 @@ const P=require('../src/main/resources/static/trading-core.js');
  let calls=0;ctx.riyanApi=async()=>{calls++;return[{record_type:'low-profit',source_id:'one',payload:'{}'}];};
  ctx.paperLedgerCache=null;const [one,two]=await Promise.all([ctx.paperReadLedger(),ctx.paperReadLedger()]);assert.equal(calls,1);assert.equal(one,two);assert.equal(one['low-profit'].length,1);
  ctx.currentUser={username:'other',role:'user'};await ctx.paperReadLedger();assert.equal(calls,2,'cache is account scoped');
+ { // Re-syncs ask only for rows changed since the last read and merge them into the kept copy.
+   const urls=[];ctx.currentUser={username:'other',role:'user'};ctx.paperLedgerCache=null;
+   ctx.riyanApi=async url=>{urls.push(url);return url.includes('since=')?[{record_type:'low-profit',source_id:'two',payload:'{}',updated_ms:900000}]:[{record_type:'low-profit',source_id:'one',payload:'{}',updated_ms:800000}];};
+   ctx.paperLedgerStore=null;await ctx.paperReadLedger();assert(!urls[0].includes('since='),'first read is complete');
+   ctx.paperLedgerCache=null;const merged=await ctx.paperReadLedger();
+   assert(urls[1].includes('since='+(800000-5*60000)),'second read asks only for changes: '+urls[1]);
+   assert.equal(merged['low-profit'].length,2,'changed rows merge with the kept copy');
+ }
  ctx.currentUser={username:'guest',role:'guest'};await assert.rejects(ctx.paperReadLedger());
  // A blocked candle download must not enqueue the live BTC ticker behind it.
  let releaseHistory,requests=[];

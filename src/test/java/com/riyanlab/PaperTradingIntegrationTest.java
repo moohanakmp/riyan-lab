@@ -21,7 +21,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @EnabledIfEnvironmentVariable(named="RIYAN_INTEGRATION_TEST",matches="true")
 class PaperTradingIntegrationTest {
-    @Autowired MockMvc mvc;@Autowired ObjectMapper json;@Autowired JdbcTemplate jdbc;
+    @Autowired MockMvc mvc;@Autowired ObjectMapper json;@Autowired JdbcTemplate jdbc;@Autowired BackgroundScanner scanner;
     record Session(Cookie[] cookies,String csrf){}
     Session login(String name,String password)throws Exception{
         var r=mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
@@ -139,4 +139,21 @@ class PaperTradingIntegrationTest {
         assertEquals(false,jdbc.queryForObject("SELECT enabled FROM background_scanner_settings WHERE username='baskettoggle'",Boolean.class));
     }
 
+    @Test void ledgerAndScannerReadOnlyChangedRows()throws Exception{
+        var s=user("deltaowner");assertTrue(lease(s,"engine-delta-123"));
+        assertEquals(200,write(s,"engine-delta-123","delta-1",entry("delta-bar-1",98.5)));
+        var all=json.readTree(mvc.perform(get("/api/v1/paper/ledger").cookie(s.cookies)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        assertEquals(1,all.size());long at=all.get(0).path("updated_ms").asLong();assertTrue(at>0,"rows carry their change time");
+        mvc.perform(get("/api/v1/paper/ledger?since="+(at+1)).cookie(s.cookies)).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get("/api/v1/paper/ledger?since="+(at-1)).cookie(s.cookies)).andExpect(jsonPath("$.length()").value(1));
+
+        long now=System.currentTimeMillis();
+        var first=scanner.recentLedger("deltaowner",now);assertEquals(1,first.size());assertEquals("delta-1",first.get(0).id());
+        var closed=entry("delta-bar-1",98.5).put("status","SL").put("exit",98.5).put("pnl",-1.85).put("closedAt",2000).put("updatedAt",2000);
+        assertEquals(200,write(s,"engine-delta-123","delta-1",closed));
+        var second=scanner.recentLedger("deltaowner",now+20_000);
+        assertEquals(1,second.size());assertEquals("SL",second.get(0).status(),"cached copy picks up the change");
+        jdbc.update("UPDATE low_profit_signals SET updated_at=now()-interval '3 days' WHERE source_id='delta-1'");
+        assertEquals(0,scanner.recentLedger("deltaowner",now+BackgroundScanner.LEDGER_FULL_MS+1).size(),"full reload drops closed rows older than 2 days");
+    }
 }
