@@ -80,16 +80,26 @@ public class PaperTradingService {
             WHERE paper_engine_leases.owner=EXCLUDED.owner OR paper_engine_leases.expires_at<=now()
             """,user,owner)>0;
     }
-    public List<Map<String,Object>> readLedger(String user,int limit,int offset){
-        return jdbc.queryForList("""
+    public List<Map<String,Object>> readLedger(String user,int limit,int offset){return readLedger(user,limit,offset,0);}
+    /** Owner ledger. With sinceMs>0 only rows changed after that server time are returned, so a browser that
+     *  already holds the ledger downloads just the changes instead of every trade on each re-sync. */
+    public List<Map<String,Object>> readLedger(String user,int limit,int offset,long sinceMs){
+        String changed=sinceMs>0?" AND updated_at>to_timestamp(?/1000.0)":"";
+        String sql="""
             SELECT * FROM (
-             SELECT 'auto-signals' AS record_type,source_id,payload::text AS payload FROM auto_signals WHERE created_by=?
-             UNION ALL SELECT 'manual-signals',source_id,payload::text FROM manual_signals WHERE created_by=?
-             UNION ALL SELECT 'low-profit',source_id,payload::text FROM low_profit_signals WHERE created_by=?
-             UNION ALL SELECT 'basket-sessions',source_id,payload::text FROM basket_scalp_sessions WHERE created_by=?
-             UNION ALL SELECT 'basket-positions',source_id,payload::text FROM basket_scalp_positions WHERE created_by=?
+             SELECT 'auto-signals' AS record_type,source_id,payload::text AS payload,updated_at FROM auto_signals WHERE created_by=?%1$s
+             UNION ALL SELECT 'manual-signals',source_id,payload::text,updated_at FROM manual_signals WHERE created_by=?%1$s
+             UNION ALL SELECT 'low-profit',source_id,payload::text,updated_at FROM low_profit_signals WHERE created_by=?%1$s
+             UNION ALL SELECT 'basket-sessions',source_id,payload::text,updated_at FROM basket_scalp_sessions WHERE created_by=?%1$s
+             UNION ALL SELECT 'basket-positions',source_id,payload::text,updated_at FROM basket_scalp_positions WHERE created_by=?%1$s
             ) ledger ORDER BY record_type,source_id LIMIT ? OFFSET ?
-            """,user,user,user,user,user,limit,offset);
+            """.formatted(changed);
+        var args=new ArrayList<Object>();
+        for(int i=0;i<5;i++){args.add(user);if(sinceMs>0)args.add(sinceMs);}
+        args.add(limit);args.add(offset);
+        var rows=jdbc.queryForList(sql,args.toArray());
+        for(var row:rows){var at=row.remove("updated_at");row.put("updated_ms",at instanceof java.sql.Timestamp t?t.getTime():0L);}
+        return rows;
     }
     public void validate(String user,String type,String id,JsonNode next,String previous){
         if(!isTrade(type))return;
@@ -164,9 +174,10 @@ class PaperTradingController {
     PaperTradingController(AuthService auth,PaperTradingService paper){this.auth=auth;this.paper=paper;}
     @GetMapping("/ledger")
     List<Map<String,Object>> ledger(HttpServletRequest request,
-            @RequestParam(defaultValue="1000") int limit,@RequestParam(defaultValue="0") int offset){
+            @RequestParam(defaultValue="1000") int limit,@RequestParam(defaultValue="0") int offset,
+            @RequestParam(defaultValue="0") long since){
         var u=auth.require(request,false);auth.mayWrite(u,"low-profit");
-        return paper.readLedger(u.username(),Math.max(1,Math.min(1000,limit)),Math.max(0,offset));
+        return paper.readLedger(u.username(),Math.max(1,Math.min(1000,limit)),Math.max(0,offset),Math.max(0,since));
     }
     @PostMapping("/lease")
     Map<String,Object> lease(HttpServletRequest request){

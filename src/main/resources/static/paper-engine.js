@@ -54,19 +54,31 @@ async function paperHeartbeat(){
   finally{paperEngine.busy=false;}
 }
 var paperLedgerCache=null;
+// Rows already downloaded for this account. Re-syncs ask the server only for rows changed since the last read,
+// so a paused engine retrying every 10 s no longer downloads the whole trade history each time.
+var paperLedgerStore=null;
+const PAPER_LEDGER_FULL_MS=30*60000,PAPER_LEDGER_OVERLAP_MS=5*60000;
 async function paperReadLedger(){
   const user=currentUser?.username;
   if(!user||currentUser.role==='guest')throw Error('Authenticated ledger required');
   if(paperLedgerCache?.user===user&&Date.now()-paperLedgerCache.at<5000)return paperLedgerCache.promise;
   const entry={user,at:Date.now(),promise:null};
   entry.promise=(async()=>{
-    const grouped={};
+    const store=paperLedgerStore?.user===user&&Date.now()-paperLedgerStore.fullAt<PAPER_LEDGER_FULL_MS?paperLedgerStore:null;
+    const rows=store?new Map(store.rows):new Map();
+    // A small overlap re-reads rows whose transaction committed after a later row was already seen.
+    const since=store?Math.max(1,store.latest-PAPER_LEDGER_OVERLAP_MS):0;
+    let latest=store?store.latest:0;
     for(let offset=0;;offset+=1000){
-      const rows=await riyanApi('/api/v1/paper/ledger?limit=1000&offset='+offset);
-      if(currentUser?.username!==user||!Array.isArray(rows))throw Error('Ledger owner changed or response invalid');
-      for(const row of rows)(grouped[row.record_type]||(grouped[row.record_type]=[])).push(row);
-      if(rows.length<1000){entry.at=Date.now();return grouped;}
+      const page=await riyanApi('/api/v1/paper/ledger?limit=1000&offset='+offset+(since?'&since='+since:''));
+      if(currentUser?.username!==user||!Array.isArray(page))throw Error('Ledger owner changed or response invalid');
+      for(const row of page){rows.set(row.record_type+'|'+row.source_id,row);latest=Math.max(latest,Number(row.updated_ms)||0);}
+      if(page.length<1000)break;
     }
+    paperLedgerStore={user,rows,latest,fullAt:store?store.fullAt:Date.now()};
+    const grouped={};
+    for(const row of rows.values())(grouped[row.record_type]||(grouped[row.record_type]=[])).push(row);
+    entry.at=Date.now();return grouped;
   })().catch(e=>{if(paperLedgerCache===entry)paperLedgerCache=null;throw e;});
   paperLedgerCache=entry;return entry.promise;
 }

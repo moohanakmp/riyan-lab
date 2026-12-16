@@ -71,10 +71,7 @@ public class BackgroundScanner {
         if(Boolean.TRUE.equals(openBasket))job.put("basketActive",true);
         job.set("feeds",snapshot);calendar.forEach((k,v)->job.set(k,json.valueToTree(v)));
         ArrayNode history=job.putArray("history");Set<String> existing=new HashSet<>();
-        for(var table:Map.of("auto-signals","auto_signals","manual-signals","manual_signals","low-profit","low_profit_signals").entrySet()){
-            var rows=jdbc.queryForList("SELECT source_id,payload::text AS payload FROM "+table.getValue()+" WHERE created_by=? AND (status='OPEN' OR updated_at>now()-interval '2 days') ORDER BY updated_at DESC LIMIT 10000",identity.username());
-            for(var row:rows){String id=(String)row.get("source_id");history.addObject().put("id",id).put("type",table.getKey()).set("record",json.readTree((String)row.get("payload")));existing.add(table.getKey()+"|"+id);}
-        }
+        for(var row:recentLedger(identity.username(),System.currentTimeMillis())){history.addObject().put("id",row.id()).put("type",row.type()).set("record",json.readTree(row.payload()));existing.add(row.type()+"|"+row.id());}
         Path dir=runtime();Path output=Files.createTempFile(dir,"out-",".json"),error=Files.createTempFile(dir,"err-",".log");Process process=null;
         try{
             var pb=new ProcessBuilder(node,"--max-old-space-size=64",dir.resolve("background/scanner.cjs").toString()).redirectOutput(output.toFile()).redirectError(error.toFile());
@@ -115,6 +112,35 @@ public class BackgroundScanner {
             status(identity.username(),"SCANNING",detail);
             try{recordReasons(identity.username(),result.path("diagnostics"));}catch(RuntimeException e){System.err.println("Skip-reason history not saved: "+e.getClass().getSimpleName());}
         }finally{if(process!=null&&process.isAlive())process.destroyForcibly();Files.deleteIfExists(output);Files.deleteIfExists(error);}
+    }
+    // Recent ledger rows per account. The scanner runs every 20 s, so instead of downloading every open and
+    // 2-day-old trade each cycle it keeps a copy and asks the database only for rows changed since the last read
+    // (with a 5 minute overlap for late commits). A full reload every 30 minutes is the safety net.
+    static final Map<String,String> LEDGER_TABLES=new LinkedHashMap<>(Map.of("auto-signals","auto_signals","manual-signals","manual_signals","low-profit","low_profit_signals"));
+    static final long LEDGER_FULL_MS=30*60_000L,LEDGER_OVERLAP_MS=5*60_000L,LEDGER_WINDOW_MS=2*86_400_000L;
+    record LedgerRow(String type,String id,String status,long updated,String payload){}
+    static final class LedgerCache{final Map<String,LedgerRow> rows=new HashMap<>();long latest=0,fullAt=0;}
+    private final Map<String,LedgerCache> ledgerCache=new java.util.concurrent.ConcurrentHashMap<>();
+    List<LedgerRow> recentLedger(String user,long now){
+        var cache=ledgerCache.computeIfAbsent(user,u->new LedgerCache());
+        boolean full=now-cache.fullAt>=LEDGER_FULL_MS;
+        if(full){cache.rows.clear();cache.latest=0;}
+        long since=Math.max(1,cache.latest-LEDGER_OVERLAP_MS);
+        for(var table:LEDGER_TABLES.entrySet()){
+            String sql="SELECT source_id,status,payload::text AS payload,updated_at FROM "+table.getValue()+" WHERE created_by=? AND "
+                +(full?"(status='OPEN' OR updated_at>now()-interval '2 days') ORDER BY updated_at DESC LIMIT 10000":"updated_at>to_timestamp(?/1000.0)");
+            Object[] args=full?new Object[]{user}:new Object[]{user,since};
+            for(var row:jdbc.queryForList(sql,args)){
+                long at=row.get("updated_at") instanceof java.sql.Timestamp t?t.getTime():now;
+                var r=new LedgerRow(table.getKey(),(String)row.get("source_id"),Objects.toString(row.get("status"),""),at,(String)row.get("payload"));
+                cache.rows.put(r.type()+"|"+r.id(),r);cache.latest=Math.max(cache.latest,at);
+            }
+        }
+        if(full)cache.fullAt=now;
+        cache.rows.values().removeIf(r->!"OPEN".equals(r.status())&&r.updated()<=now-LEDGER_WINDOW_MS);
+        var out=new ArrayList<>(cache.rows.values());
+        out.sort(Comparator.comparing((LedgerRow r)->r.type()).thenComparing(Comparator.comparingLong(LedgerRow::updated).reversed()));
+        return out;
     }
     private volatile long reasonsPrunedAt=0;
     static String reasonKey(String reason){return reason.replaceAll("[0-9]+(?:[.,][0-9]+)*","#");}
