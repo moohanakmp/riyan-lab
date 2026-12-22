@@ -223,9 +223,33 @@ class BrokerMirrorIntegrationTest {
         try{poll(token,none);}finally{broker.clock=System::currentTimeMillis;}
         assertEquals("CLOSED",order("broker-it-managed").get("state"));assertNull(order("broker-it-managed").get("profit_usd"));
         poll(token,held.apply(managedId,"100.03"));assertEquals("FILLED",order("broker-it-managed").get("state"));
-        poll(token,Map.of("login","99887766","server","OctaFX-Demo","mode","demo","positions","","closes","5550003|"+managedId+"|100.03|0.00|"+System.currentTimeMillis()/1000));
-        assertEquals("CLOSED",order("broker-it-managed").get("state"));
-        jdbc.update("UPDATE broker_accounts SET enabled=true,mode='EXECUTE' WHERE owner_username='brokeradmin'");
+        assertTrue(jdbc.queryForList("SELECT state FROM broker_orders WHERE parent_id=? AND action='CLOSE'",String.class,managed).stream().noneMatch("CANCELLED"::equals));
+        // Released again; this time the terminal reports the close late. The real result must reach the daily loss limit.
+        poll(token,none);broker.clock=()->realNow+2*BrokerMirrorService.MISSING_POSITION_MS+5000;
+        try{poll(token,none);}finally{broker.clock=System::currentTimeMillis;}
+        assertEquals("CLOSED",order("broker-it-managed").get("state"));assertNull(order("broker-it-managed").get("profit_usd"));
+        poll(token,Map.of("login","99887766","server","OctaFX-Demo","mode","demo","positions","","closes","5550003|"+managedId+"|99.10|-0.93|"+System.currentTimeMillis()/1000));
+        assertEquals(0,new java.math.BigDecimal("-0.93").compareTo((java.math.BigDecimal)order("broker-it-managed").get("profit_usd")));
+        // The app closes a trade while its position is missing: the close is sent as soon as the position is back.
+        jdbc.update("UPDATE broker_accounts SET enabled=true,mode='EXECUTE',max_orders_per_day=50,max_open_positions=20 WHERE owner_username='brokeradmin'");
+        putSignal(admin,"broker-it-back",signal("broker-it-back"));
+        String backId=(String)order("broker-it-back").get("client_order_id");
+        assertTrue(poll(token,demo).contains("|"+backId+"|OPEN|"));
+        report(token,Map.of("clientId",backId,"status","FILLED","ticket","5550004","price","100.01","volume","0.01"));
+        jdbc.update("UPDATE broker_orders SET state='CLOSED',closed_at=now() WHERE client_order_id=?",backId);
+        putSignal(admin,"broker-it-back",signal("broker-it-back").put("status","CLOSED").put("pnl",1.15).put("exit",101.5).put("closedAt",System.currentTimeMillis()).put("updatedAt",System.currentTimeMillis()+1000));
+        assertFalse(poll(token,none).contains("|CLOSE|"));
+        String back="5550004|"+backId+"|XAUUSD|BUY|0.01|100.01|99.5|102|0.10";
+        assertTrue(poll(token,Map.of("login","99887766","server","OctaFX-Demo","mode","demo","positions",back)).contains("|CLOSE|"));
+        // Entries that cannot be sent do not hold up a stop move.
+        jdbc.update("UPDATE broker_accounts SET enabled=false WHERE owner_username='brokeradmin'");
+        String copy="INSERT INTO broker_orders(id,account_id,client_order_id,parent_id,action,signal_type,signal_source_id,signal_owner,symbol,broker_symbol,side,volume,stop_loss,state) SELECT nextval(pg_get_serial_sequence('broker_orders','id')),account_id,?,%s,?,signal_type,?,signal_owner,symbol,broker_symbol,side,volume,99.9,'QUEUED' FROM broker_orders WHERE client_order_id=?";
+        for(int i=0;i<6;i++)jdbc.update(copy.formatted("NULL"),"RL-IT-WAIT-"+i,"OPEN","broker-it-wait-"+i,backId);
+        jdbc.update(copy.formatted("id"),"RL-IT-MOVE","MODIFY","broker-it-back",backId);
+        String moved=poll(token,Map.of("login","99887766","server","OctaFX-Demo","mode","demo","positions",back));
+        assertTrue(moved.contains("|RL-IT-MOVE|MODIFY|"),moved);assertFalse(moved.contains("|OPEN|"),moved);
+        jdbc.update("DELETE FROM broker_orders WHERE client_order_id LIKE 'RL-IT-WAIT-%'");
+        jdbc.update("UPDATE broker_accounts SET enabled=true WHERE owner_username='brokeradmin'");
         // Silver: 0.01 app lot is 1 oz, but 0.01 Octa lot is 50 oz. Never sent 50 times too large.
         var silver=signal("broker-it-silver").put("sym","XAGUSD");
         broker.afterSignalSaved("brokeradmin","auto-signals","broker-it-silver",null,silver.toString());

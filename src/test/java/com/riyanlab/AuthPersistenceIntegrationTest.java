@@ -66,14 +66,14 @@ class AuthPersistenceIntegrationTest {
         // Shared record keys: the creator keeps their row; another user's write is a no-op, not an overwrite.
         var owner=loginAs("lockowner","lock-owner-pass-123",device);
         String oc=mapper.readTree(owner.getContentAsString()).path("csrf").asText();
-        mvc.perform(put("/api/v1/records/pnl/review-shared-1").cookie(owner.getCookies()).header("X-CSRF-Token",oc)
+        mvc.perform(put("/api/v1/records/pnl/daily-2026-11-25").cookie(owner.getCookies()).header("X-CSRF-Token",oc)
             .contentType(MediaType.APPLICATION_JSON).content("{\"total\":10}")).andExpect(status().isOk());
         var other=loginAs("otheruser","other-user-pass-123");
         String xc=mapper.readTree(other.getContentAsString()).path("csrf").asText();
-        mvc.perform(put("/api/v1/records/pnl/review-shared-1").cookie(other.getCookies()).header("X-CSRF-Token",xc)
+        mvc.perform(put("/api/v1/records/pnl/daily-2026-11-25").cookie(other.getCookies()).header("X-CSRF-Token",xc)
             .contentType(MediaType.APPLICATION_JSON).content("{\"total\":-999}")).andExpect(status().isOk())
             .andExpect(jsonPath("$.saved").value(false));
-        assertEquals("10",jdbc.queryForObject("SELECT payload->>'total' FROM pnl_reports WHERE source_id='review-shared-1'",String.class));
+        assertEquals("10",jdbc.queryForObject("SELECT payload->>'total' FROM pnl_reports WHERE source_id='daily-2026-11-25'",String.class));
     }
 
     @Test
@@ -138,7 +138,7 @@ class AuthPersistenceIntegrationTest {
         lease(cookies,csrf);
         for(String type:new String[]{"auto-signals","manual-signals","low-profit","analysis","seven-day",
                                      "pnl","gold-calls","research","news-alerts","tab-state","user-state"}) {
-            String id="ci-"+type;
+            String id="pnl".equals(type)?"daily-testadmin-2026-12-22":"seven-day".equals(type)?"prediction-testadmin-2026-12-22":"ci-"+type;
             mvc.perform(put("/api/v1/records/"+type+"/"+id)
                 .cookie(cookies).header("X-CSRF-Token",csrf).header("X-Paper-Engine","integration-engine")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -421,6 +421,9 @@ class AuthPersistenceIntegrationTest {
             mvc.perform(get("/api/v1/records/pnl").cookie(s.getCookies())).andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].created_by").value(user));
         }
+        var one=signIn("pnlone","abcde");
+        mvc.perform(put("/api/v1/records/pnl/daily-pnltwo-2026-12-23").cookie(one.getCookies()).header("X-CSRF-Token",mapper.readTree(one.getContentAsString()).path("csrf").asText())
+            .contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isForbidden());
         assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM audit_events WHERE record_type IN ('pnl','seven-day')",Integer.class));
     }
 

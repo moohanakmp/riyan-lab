@@ -47,10 +47,10 @@ public class TelegramDelivery {
         return Map.of("saved",true,"enabled",enabled);
     }
     @GetMapping("/status") public Map<String,Object> status(HttpServletRequest request){
-        var u=user(request,false);var config=jdbc.queryForList("SELECT enabled,chat_id FROM telegram_settings WHERE username=?",u.username());
+        var u=user(request,false);var config=jdbc.queryForList("SELECT enabled,chat_id,bot_token<>'' AND chat_id<>'' AS complete FROM telegram_settings WHERE username=?",u.username());
         var counts=jdbc.queryForList("SELECT state,count(*) AS count FROM telegram_deliveries WHERE username=? GROUP BY state",u.username());
         var latest=jdbc.queryForList("SELECT record_type,source_id,state,attempts,last_error,sent_at FROM telegram_deliveries WHERE username=? ORDER BY id DESC LIMIT 5",u.username());
-        return Map.of("configured",!config.isEmpty(),"enabled",!config.isEmpty()&&Boolean.TRUE.equals(config.get(0).get("enabled")),"chatId",config.isEmpty()?"":config.get(0).get("chat_id"),"counts",counts,"latest",latest);
+        return Map.of("configured",!config.isEmpty()&&Boolean.TRUE.equals(config.get(0).get("complete")),"enabled",!config.isEmpty()&&Boolean.TRUE.equals(config.get(0).get("enabled")),"chatId",config.isEmpty()?"":config.get(0).get("chat_id"),"counts",counts,"latest",latest);
     }
     @PostMapping("/test") public Map<String,Object> test(HttpServletRequest request){
         var u=user(request,true);var settings=jdbc.queryForList("SELECT bot_token,chat_id FROM telegram_settings WHERE username=? AND enabled",u.username());

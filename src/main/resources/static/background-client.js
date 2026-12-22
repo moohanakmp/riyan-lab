@@ -3,6 +3,8 @@
 let backgroundUser='',backgroundEnabled=true,backgroundDigest='',backgroundServerSeen='',backgroundBusy=false,backgroundStatus=null;
 async function backgroundRefresh(){
   if(typeof currentUser==='undefined'||!currentUser||currentUser.role==='guest')return;
+  // Wait until this account's own basket data is loaded, or the server setting would land on empty defaults.
+  if(basketLoadedFor!==currentUser.username)return;
   if(backgroundBusy||basketDemo.modePending)return;backgroundBusy=true;
   const user=currentUser.username;
   try{

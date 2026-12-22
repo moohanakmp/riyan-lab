@@ -255,7 +255,8 @@ public class BrokerMirrorService {
             var ids=jdbc.queryForList("""
                 UPDATE broker_orders SET state='CLOSED',broker_ticket=COALESCE(broker_ticket,?),close_price=?,profit_usd=?,
                     closed_at=LEAST(COALESCE(to_timestamp(?::bigint),now()),now()),updated_at=now()
-                WHERE account_id=? AND action='OPEN' AND state IN ('DISPATCHED','UNKNOWN','FILLED')
+                WHERE account_id=? AND action='OPEN' AND (state IN ('DISPATCHED','UNKNOWN','FILLED')
+                       OR state='CLOSED' AND close_price IS NULL AND profit_usd IS NULL)
                   AND (client_order_id=? OR (broker_ticket IS NOT NULL AND broker_ticket=?)) RETURNING id
                 """,ticket,decOrNull(r[2]),decOrNull(r[3]),longOrNull(r[4]),accountId,r[1],ticket);
             for(var row:ids){
@@ -266,8 +267,10 @@ public class BrokerMirrorService {
         }
         // A row released below as "missing" is taken back if its position shows up again.
         for(String[] r:identityOk?positions:List.<String[]>of())if(r[1].startsWith("RL-"))
-            for(var row:jdbc.queryForList("UPDATE broker_orders SET state='FILLED',closed_at=NULL,state_reason='Position found in terminal again',updated_at=now() WHERE account_id=? AND client_order_id=? AND action='OPEN' AND state='CLOSED' AND close_price IS NULL AND profit_usd IS NULL AND closed_at>now()-interval '7 days' RETURNING id",accountId,r[1]))
+            for(var row:jdbc.queryForList("UPDATE broker_orders SET state='FILLED',closed_at=NULL,state_reason='Position found in terminal again',updated_at=now() WHERE account_id=? AND client_order_id=? AND action='OPEN' AND state='CLOSED' AND close_price IS NULL AND profit_usd IS NULL AND closed_at>now()-interval '7 days' RETURNING *",accountId,r[1])){
                 event(num(row,"id").longValue(),accountId,"REOPENED","connector",Map.of("ticket",r[0]));
+                catchUp(acct,row);
+            }
         if(identityOk&&p.containsKey("positions")){releaseMissing(accountId,positions);retryChildren(accountId,positions);}
         // 2) Never re-send an OPEN: a dispatch without a report becomes UNKNOWN until positions resolve it.
         for(var r:jdbc.queryForList("UPDATE broker_orders SET state='UNKNOWN',state_reason='No broker report within 120s; awaiting terminal reconciliation',updated_at=now() WHERE account_id=? AND state='DISPATCHED' AND dispatched_at<now()-interval '120 seconds' RETURNING id",accountId))
@@ -290,25 +293,26 @@ public class BrokerMirrorService {
         else if(!Set.of("demo","real","contest").contains(mode))halt="Terminal did not report its account type";
         else if("real".equals(mode)&&!liveAllowed(acct))halt="Real-money account refused: live trading not confirmed";
         StringBuilder out=new StringBuilder();
+        boolean execute="EXECUTE".equals(acct.get("mode"))&&bool(acct,"enabled");
+        // Only rows that can be sent now take one of the 5 places: position management first, then entries.
         var queued=jdbc.queryForList("""
             SELECT o.*,p.broker_ticket AS parent_ticket,p.state AS parent_state FROM broker_orders o LEFT JOIN broker_orders p ON p.id=o.parent_id
-            WHERE o.account_id=? AND o.state='QUEUED' ORDER BY o.action='CLOSE' DESC,o.id LIMIT 5 FOR UPDATE OF o SKIP LOCKED
-            """,accountId);
-        boolean execute="EXECUTE".equals(acct.get("mode"))&&bool(acct,"enabled");
+            WHERE o.account_id=? AND o.state='QUEUED' AND (o.action<>'OPEN' OR ?)
+              AND NOT (o.action IN ('CLOSE','MODIFY') AND p.broker_ticket IS NULL AND p.state IN ('QUEUED','DISPATCHED','UNKNOWN'))
+            ORDER BY CASE o.action WHEN 'CLOSE' THEN 0 WHEN 'MODIFY' THEN 1 WHEN 'PING' THEN 2 ELSE 3 END,o.id LIMIT 5 FOR UPDATE OF o SKIP LOCKED
+            """,accountId,execute);
         int openNow=ours;
         for(var o:queued) {
             long oid=num(o,"id").longValue();String action=(String)o.get("action");
             boolean ping="PING".equals(action);
             if(halt!=null&&!ping)continue;
-            if("OPEN".equals(action)&&!execute)continue;
             if("OPEN".equals(action)) {
                 String reason=gate(acct,floating,openNow);
                 if(reason!=null){setState(oid,"BLOCKED",reason);event(oid,accountId,"BLOCKED","server",Map.of("reason",reason));continue;}
                 openNow++;
             }
             if(Set.of("CLOSE","MODIFY").contains(action)&&o.get("parent_ticket")==null){
-                // Parent fill not confirmed yet: keep the CLOSE/MODIFY queued so a late fill is still closed.
-                if(Set.of("QUEUED","DISPATCHED","UNKNOWN").contains(s(o.get("parent_state"))))continue;
+                // A parent whose fill is not confirmed yet was left out by the query, so a late fill is still closed.
                 setState(oid,"CANCELLED","Parent has no broker ticket");event(oid,accountId,"CANCELLED","server",Map.of());continue;
             }
             jdbc.update("UPDATE broker_orders SET state='DISPATCHED',dispatched_at=now(),account_mode=?,updated_at=now() WHERE id=?",mode,oid);
@@ -375,6 +379,19 @@ public class BrokerMirrorService {
             jdbc.update("UPDATE broker_orders SET state='CANCELLED',state_reason='Position no longer in terminal',updated_at=now() WHERE parent_id=? AND state='QUEUED'",id);
             event(id,accountId,"POSITION_MISSING","server",Map.of("clientOrderId",s(o.get("client_order_id"))));
         }
+    }
+
+    /** After a missing position reappears: do what the app trade did in the meantime. */
+    private void catchUp(Map<String,Object> acct,Map<String,Object> order) {
+        long id=num(order,"id").longValue();
+        jdbc.update("UPDATE broker_orders SET state='QUEUED',state_reason='Position found in terminal again',updated_at=now() WHERE parent_id=? AND state='CANCELLED'",id);
+        String table="manual-signals".equals(order.get("signal_type"))?"manual_signals":"auto_signals";
+        var raw=jdbc.queryForList("SELECT payload::text FROM "+table+" WHERE source_id=?",String.class,order.get("signal_source_id"));
+        if(raw.isEmpty())return;
+        JsonNode signal=parse(raw.getFirst());String status=signalStatus(signal);
+        if(!"OPEN".equals(status)){queueChild(acct,order,"CLOSE",null,"App signal closed ("+status+")");return;}
+        int moves=jdbc.queryForObject("SELECT count(*) FROM broker_orders WHERE parent_id=? AND action='MODIFY'",Integer.class,id);
+        if(moves==0&&signal.path("beMoved").asBoolean(false))queueChild(acct,order,"MODIFY",(BigDecimal)order.get("fill_price"),"App moved stop to break-even");
     }
 
     /** Repeats a CLOSE or break-even move that did not take effect while the position is still open.

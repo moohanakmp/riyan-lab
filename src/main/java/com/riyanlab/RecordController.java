@@ -54,6 +54,8 @@ public class RecordController {
     private void scope(AuthService.Identity identity,String type,String sourceId) {
         if((basketType(type)||"manual-plans".equals(type)) && !sourceId.startsWith(identity.username()+"--"))
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,"Owner-scoped record key required");
+        if(PRIVATE_SNAPSHOTS.contains(type) && !sourceId.matches("(daily|prediction)-("+java.util.regex.Pattern.quote(identity.username())+"-)?\\d{4}-\\d{2}-\\d{2}"))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,"User-scoped key required");
         if("user-state".equals(type) && !"admin".equals(identity.role()) &&
             !sourceId.startsWith(identity.username()+":") &&
             !sourceId.matches(java.util.regex.Pattern.quote(identity.username())+"--id-[a-f0-9]{64}"))

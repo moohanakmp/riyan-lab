@@ -29,9 +29,10 @@ const plain=v=>JSON.parse(JSON.stringify(v));
  // 3) Scanner settings: the account's server copy is adopted, now including Basket mode and later remote changes.
  const DEF={auto:true,target:2,maxLoss:4,goal:10,dayStop:8,timeStopMin:30,assets:{XAUUSD:true,XAGUSD:true,BTCUSD:true}};
  let saved={enabled:true,settings:{enabled:true,scalp:{...DEF,goal:12},basketEnabled:true,basketModeVersion:2}};const posts=[];
- const bg=vm.createContext({currentUser:{username:'kalai',role:'admin'},basketDemo:{enabled:false},basketSave(){},SCALP_DEF:DEF,scalpCfg:{...DEF},saveScalpCfg(){},setInterval(){},renderCalendarHealth(){},Date,JSON,
+ const bg=vm.createContext({currentUser:{username:'kalai',role:'admin'},basketDemo:{enabled:false},basketLoadedFor:'',basketSave(){},SCALP_DEF:DEF,scalpCfg:{...DEF},saveScalpCfg(){},setInterval(){},renderCalendarHealth(){},Date,JSON,
   document:{readyState:'loading',addEventListener(){},getElementById:()=>null},riyanApi:async(path,opts)=>{if(opts){posts.push(JSON.parse(opts.body));saved={enabled:posts.at(-1).enabled,settings:posts.at(-1)};return {};}return plain(saved);}});
  vm.runInContext(read('background-client.js')+'\nthis.pause=()=>{backgroundEnabled=false;backgroundDigest="";};this.on=()=>backgroundEnabled;',bg);
+ await bg.backgroundRefresh();assert.equal(bg.basketDemo.enabled,false,'waits for this account\'s basket data');bg.basketLoadedFor='kalai';
  await bg.backgroundRefresh();assert.equal(bg.basketDemo.enabled,true,'Basket mode follows the account');assert.equal(bg.scalpCfg.goal,12);assert.equal(posts.length,0);
  saved={enabled:false,settings:{...saved.settings,enabled:false,scalp:{...DEF,goal:15}}};
  await bg.backgroundRefresh();assert.equal(bg.scalpCfg.goal,15);assert.equal(bg.on(),false,'a pause from another device holds');assert.equal(posts.length,0);
