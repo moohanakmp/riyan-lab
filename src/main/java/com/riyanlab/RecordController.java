@@ -34,6 +34,8 @@ public class RecordController {
         Map.entry("basket-events","basket_scalp_events"),
         Map.entry("basket-replays","basket_scalp_replays")
     );
+    // Regenerated summaries of one user's own ledger: private to that user, and not worth an audit copy each time.
+    private static final Set<String> PRIVATE_SNAPSHOTS=Set.of("pnl","seven-day");
     private final JdbcTemplate jdbc;
     private final AuthService auth;
     private final PaperTradingService paper;
@@ -67,7 +69,7 @@ public class RecordController {
         auth.mayRead(identity,type);
         String sql="SELECT source_id,payload::text AS payload,created_by,updated_by,created_at,updated_at FROM "
             +table(type);
-        if (PaperTradingService.isTrade(type) || "manual-plans".equals(type) || (("user-state".equals(type) || basketType(type)) && !"admin".equals(identity.role())))
+        if (PaperTradingService.isTrade(type) || "manual-plans".equals(type) || PRIVATE_SNAPSHOTS.contains(type) || (("user-state".equals(type) || basketType(type)) && !"admin".equals(identity.role())))
             return jdbc.queryForList(sql+" WHERE created_by=? ORDER BY updated_at DESC,source_id DESC LIMIT ? OFFSET ?",
                 identity.username(),Math.max(1,Math.min(limit,1000)),Math.max(0,offset));
         return jdbc.queryForList(sql+" ORDER BY updated_at DESC,source_id DESC LIMIT ? OFFSET ?",Math.max(1,Math.min(limit,1000)),Math.max(0,offset));
@@ -156,8 +158,8 @@ public class RecordController {
         List<String> previous=jdbc.query("SELECT payload::text FROM "+target+" WHERE source_id=? FOR UPDATE",
             (rs,rowNum)->rs.getString(1),sourceId);
         if(!previous.isEmpty()) {
-            // Compare jsonb semantically, not key order or formatting.
-            Boolean unchanged=jdbc.queryForObject("SELECT ?::jsonb=?::jsonb",Boolean.class,previous.get(0),raw);
+            // Compare jsonb semantically, not key order or formatting. generatedAt alone is not a change.
+            Boolean unchanged=jdbc.queryForObject("SELECT (?::jsonb - 'generatedAt')=(?::jsonb - 'generatedAt')",Boolean.class,previous.get(0),raw);
             if(Boolean.TRUE.equals(unchanged)) return ResponseEntity.ok(Map.of("saved",true,"unchanged",true,"sourceId",sourceId));
         }
         paper.validate(identity.username(),type,sourceId,payload,previous.isEmpty()?null:previous.get(0));
@@ -188,7 +190,7 @@ public class RecordController {
             number(payload,"entry","entryPrice","price"),number(payload,"sl","stopLoss"),
             number(payload,"tp1","takeProfit1","tp"),number(payload,"tp2","takeProfit2"),
             number(payload,"tp3","takeProfit3"),conditions);
-        jdbc.update("""
+        if(!PRIVATE_SNAPSHOTS.contains(type))jdbc.update("""
             INSERT INTO audit_events(record_type,source_id,action,actor,old_payload,new_payload)
             VALUES(?,?,?, ?,?::jsonb,?::jsonb)
             """,type,sourceId,previous.isEmpty()?"CREATE":"UPDATE",identity.username(),

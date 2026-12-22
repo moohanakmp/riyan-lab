@@ -52,11 +52,11 @@
     </div>`;
     // Settings
     html+=`<div class="ic"><div class="it">⚙️ Account &amp; limits</div>
-      <div class="ib" style="margin-bottom:8px">Mirrors new app entries to the linked account. DRY-RUN records every intended order without sending it. Low Profit always stays paper-only.</div>
+      <div class="ib" style="margin-bottom:8px">Mirrors new app entries to the linked account. DRY-RUN records every new entry without sending it. Positions already open are still managed. Low Profit always stays paper-only.</div>
       ${row('MT5 login','Numeric account number shown in MT5',input('bkLogin',a.account_login||'','text','inputmode="numeric" autocomplete="off"'))}
       ${row('Server','e.g. OctaFX-Demo',input('bkServer',a.account_server||''))}
       ${row('Mode','EXECUTE sends orders to the EA',`<select id="bkMode" style="background:var(--sur);color:var(--txt);border:1px solid var(--bdr);border-radius:8px;padding:6px"><option value="DRY_RUN" ${mode==='DRY_RUN'?'selected':''}>Dry-run</option><option value="EXECUTE" ${mode==='EXECUTE'?'selected':''}>Execute</option></select>`)}
-      ${row('Mirroring enabled','',toggle('bkEnabled',a.enabled))}
+      ${row('Mirroring enabled','Off stops new entries; open positions are still closed with the app',toggle('bkEnabled',a.enabled))}
       ${row('Mirror Auto signals','',toggle('bkAuto',a.mirror_auto!==false))}
       ${row('Mirror Manual signals','',toggle('bkManual',!!a.mirror_manual))}
       ${row('Max lot per order','Capped at 1.00',input('bkMaxLot',a.max_lot??0.01,'number','step="0.01" min="0.01" max="1"'))}

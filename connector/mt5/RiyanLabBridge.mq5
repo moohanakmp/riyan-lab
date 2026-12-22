@@ -12,9 +12,10 @@
 //| (the server separately refuses unless live is confirmed there).  |
 //| Refuses a terminal whose login differs from ExpectedLogin.       |
 //| Caps every order at MaxLotHardCap and checks slippage first.     |
+//| Refuses an order whose real contract size exceeds the app's.     |
 //+------------------------------------------------------------------+
 #property copyright "Riyan Lab"
-#property version   "1.10"
+#property version   "1.11"
 #property strict
 
 #include <Trade/Trade.mqh>
@@ -31,7 +32,7 @@ input long   MagicNumber      = 260301;  // Identifies Riyan Lab positions
 input int    HttpTimeoutMs    = 8000;    // Render free tier may need a cold start; failed polls simply retry
 
 CTrade trade;
-const string EA_VERSION = "RiyanLabBridge/1.10";
+const string EA_VERSION = "RiyanLabBridge/1.11";
 datetime lastHaltLog = 0;
 
 //+------------------------------------------------------------------+
@@ -237,11 +238,11 @@ string RiyanSymbolCheck(string sym)
    if(!SymbolInfoTick(sym, tick) || tick.bid <= 0) return sym + "=NO_PRICE";
    int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
    string age = TimeCurrent() - tick.time > 300 ? "(stale/market closed)" : "";
-   return StringFormat("%s=OK%s bid=%s ask=%s minLot=%.2f", sym, age, DoubleToString(tick.bid, digits), DoubleToString(tick.ask, digits),
-          SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN));
+   return StringFormat("%s=OK%s bid=%s ask=%s minLot=%.2f contract=%.2f", sym, age, DoubleToString(tick.bid, digits), DoubleToString(tick.ask, digits),
+          SymbolInfoDouble(sym, SYMBOL_VOLUME_MIN), SymbolInfoDouble(sym, SYMBOL_TRADE_CONTRACT_SIZE));
 }
 
-// f: CMD|id|clientId|action|symbol|side|volume|sl|tp|entryRef|maxSlipPct|parentTicket|END
+// f: CMD|id|clientId|action|symbol|side|volume|sl|tp|entryRef|maxSlipPct|parentTicket|END|maxUnits (OPEN only)
 void Execute(string &f[])
 {
    string clientId = f[2], action = f[3], symbol = f[4], side = f[5];
@@ -279,6 +280,10 @@ void Execute(string &f[])
       volume = MathMin(volume, MaxLotHardCap);
       if(step > 0) volume = MathFloor(volume / step + 1e-9) * step;
       if(volume < vmin) { Report(clientId, "REJECTED", "", 0, 0, 0, "Volume below symbol minimum"); return; }
+      // Contract size differs between brokers (silver is often 5,000 oz a lot): compare ounces/coins, not lots.
+      double maxUnits = ArraySize(f) > 13 ? StringToDouble(f[13]) : 0, contract = SymbolInfoDouble(symbol, SYMBOL_TRADE_CONTRACT_SIZE);
+      if(maxUnits > 0 && (contract <= 0 || volume * contract > maxUnits * 1.0001))
+      { Report(clientId, "REJECTED", "", 0, 0, 0, StringFormat("Order is %.4f units (%.2f lot x %.2f), app allows %.4f", volume * contract, volume, contract, maxUnits)); return; }
       MqlTick tick; if(!SymbolInfoTick(symbol, tick)) { Report(clientId, "REJECTED", "", 0, 0, 0, "No price for " + symbol); return; }
       double price = side == "BUY" ? tick.ask : tick.bid;
       // Slippage limit applies to adverse moves only; a better price is accepted unless it is so far off

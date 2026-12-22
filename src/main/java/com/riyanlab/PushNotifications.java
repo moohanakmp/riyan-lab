@@ -130,16 +130,21 @@ public class PushNotifications {
         b.append(". Paper only. Check the app before acting.");
         return new String[]{title,LeadAgent.clip(b.toString(),400)};
     }
+    private final Map<Long,long[]> retryWait=new java.util.concurrent.ConcurrentHashMap<>(); // subscription -> {failed tries, next try at}
+    java.util.function.LongSupplier clock=System::currentTimeMillis; // injectable for tests
     int sendFor(String username){
         var subs=jdbc.queryForList("SELECT id,endpoint FROM push_subscriptions WHERE username=?",username);
         int ok=0;
         for(var s:subs){
-            long id=((Number)s.get("id")).longValue();int code=send((String)s.get("endpoint"));
-            if(code>=200&&code<300){ok++;jdbc.update("UPDATE push_subscriptions SET failures=0,last_error='',last_sent_at=now() WHERE id=?",id);}
-            else if(code==404||code==410)jdbc.update("DELETE FROM push_subscriptions WHERE id=?",id);
-            else jdbc.update("UPDATE push_subscriptions SET failures=failures+1,last_error=? WHERE id=?",code<0?"Push service unreachable":"Push service HTTP "+code,id);
+            long id=((Number)s.get("id")).longValue();
+            long[] wait=retryWait.get(id);if(wait!=null&&clock.getAsLong()<wait[1])continue;
+            int code=send((String)s.get("endpoint"));
+            if(code>=200&&code<300){ok++;retryWait.remove(id);jdbc.update("UPDATE push_subscriptions SET failures=0,last_error='',last_sent_at=now() WHERE id=?",id);}
+            else if(code==404||code==410){retryWait.remove(id);jdbc.update("DELETE FROM push_subscriptions WHERE id=?",id);}
+            else{long tries=wait==null?1:wait[0]+1;retryWait.put(id,new long[]{tries,clock.getAsLong()+Math.min(600_000L,15_000L<<Math.min(6,tries))});jdbc.update("UPDATE push_subscriptions SET failures=failures+1,last_error=? WHERE id=?",code<0?"Push service unreachable":"Push service HTTP "+code,id);}
         }
-        jdbc.update("DELETE FROM push_subscriptions WHERE username=? AND failures>=20",username);
+        // An outage must not unsubscribe a phone: only 404/410 above, or a week without one delivery, removes it.
+        jdbc.update("DELETE FROM push_subscriptions WHERE username=? AND failures>=20 AND COALESCE(last_sent_at,created_at)<now()-interval '7 days'",username);
         if(ok>0)jdbc.update("UPDATE push_alerts SET sent_at=now() WHERE username=? AND sent_at IS NULL",username);
         return ok;
     }

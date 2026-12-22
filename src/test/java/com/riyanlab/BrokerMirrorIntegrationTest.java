@@ -182,6 +182,57 @@ class BrokerMirrorIntegrationTest {
         poll(token,Map.of("login","11111111","server","OctaFX-Demo","mode","demo","closes","5550002|"+lateId+"|90|-99|"+System.currentTimeMillis()/1000));
         assertEquals("FILLED",order("broker-it-late").get("state"));
 
+        // 3c) Open positions stay managed (2026-12-22 full test). Stop new entries: mirroring off and dry-run.
+        java.util.function.BiFunction<String,String,Map<String,String>> held=(id,sl)->Map.of("login","99887766","server","OctaFX-Demo","mode","demo",
+            "positions","5550003|"+id+"|XAUUSD|BUY|0.01|100.03|"+sl+"|102|0.10");
+        // The app moves to break-even before the fill report arrives: the MODIFY waits, then uses the real open price.
+        broker.afterSignalSaved("brokeradmin","auto-signals","broker-it-managed",null,signal("broker-it-managed").toString());
+        String managedId=(String)order("broker-it-managed").get("client_order_id");
+        assertTrue(poll(token,demo).contains("|"+managedId+"|OPEN|"));
+        var open=signal("broker-it-managed");var be=open.deepCopy().put("beMoved",true);
+        broker.afterSignalSaved("brokeradmin","auto-signals","broker-it-managed",open.toString(),be.toString());
+        assertFalse(poll(token,demo).contains("|MODIFY|"));
+        jdbc.update("UPDATE broker_accounts SET enabled=false,mode='DRY_RUN' WHERE owner_username='brokeradmin'");
+        report(token,Map.of("clientId",managedId,"status","FILLED","ticket","5550003","price","100.03","volume","0.01"));
+        assertTrue(poll(token,held.apply(managedId,"99.5")).contains("|MODIFY|"),"break-even still sent with mirroring off");
+        long managed=((Number)order("broker-it-managed").get("id")).longValue();
+        String modifyId=jdbc.queryForObject("SELECT client_order_id FROM broker_orders WHERE parent_id=? AND action='MODIFY'",String.class,managed);
+        report(token,Map.of("clientId",modifyId,"status","REJECTED","retcode","10016","message","invalid stops"));
+        assertFalse(poll(token,held.apply(managedId,"99.5")).contains("|MODIFY|"),"waits before repeating");
+        jdbc.update("UPDATE broker_orders SET updated_at=now()-interval '31 seconds' WHERE client_order_id=?",modifyId);
+        assertTrue(poll(token,held.apply(managedId,"99.5")).contains("|"+modifyId+"|MODIFY|"),"rejected break-even is repeated");
+        report(token,Map.of("clientId",modifyId,"status","DONE","price","100.03"));
+        assertEquals(0,new java.math.BigDecimal("100.03").compareTo((java.math.BigDecimal)order("broker-it-managed").get("stop_loss")));
+        // A rejected CLOSE is repeated until the position is gone.
+        broker.afterSignalSaved("brokeradmin","auto-signals","broker-it-managed",be.toString(),be.deepCopy().put("status","CLOSED").toString());
+        String exit=poll(token,held.apply(managedId,"100.03"));assertTrue(exit.contains("|CLOSE|"),exit);
+        String exitId=jdbc.queryForObject("SELECT client_order_id FROM broker_orders WHERE parent_id=? AND action='CLOSE'",String.class,managed);
+        report(token,Map.of("clientId",exitId,"status","REJECTED","retcode","10018","message","market closed"));
+        jdbc.update("UPDATE broker_orders SET updated_at=now()-interval '31 seconds' WHERE client_order_id=?",exitId);
+        assertTrue(poll(token,held.apply(managedId,"100.03")).contains("|"+exitId+"|CLOSE|"),"rejected close is repeated");
+        report(token,Map.of("clientId",exitId,"status","REJECTED","retcode","10018"));
+        jdbc.update("UPDATE broker_orders SET updated_at=now()-interval '31 seconds' WHERE client_order_id=?",exitId);
+        assertFalse(poll(token,held.apply(managedId,"100.03")).contains("|CLOSE|"),"second pause is longer");
+        // New entries are not taken while mirroring is off.
+        broker.afterSignalSaved("brokeradmin","auto-signals","broker-it-off",null,signal("broker-it-off").toString());
+        assertEquals(0,jdbc.queryForObject("SELECT count(*) FROM broker_orders WHERE signal_source_id='broker-it-off'",Integer.class));
+        // A position missing from the terminal for 10 minutes frees its slot, and is taken back if it reappears.
+        var none=Map.of("login","99887766","server","OctaFX-Demo","mode","demo","positions","");
+        poll(token,none);assertEquals("FILLED",order("broker-it-managed").get("state"));
+        long realNow=System.currentTimeMillis();broker.clock=()->realNow+BrokerMirrorService.MISSING_POSITION_MS+1000;
+        try{poll(token,none);}finally{broker.clock=System::currentTimeMillis;}
+        assertEquals("CLOSED",order("broker-it-managed").get("state"));assertNull(order("broker-it-managed").get("profit_usd"));
+        poll(token,held.apply(managedId,"100.03"));assertEquals("FILLED",order("broker-it-managed").get("state"));
+        poll(token,Map.of("login","99887766","server","OctaFX-Demo","mode","demo","positions","","closes","5550003|"+managedId+"|100.03|0.00|"+System.currentTimeMillis()/1000));
+        assertEquals("CLOSED",order("broker-it-managed").get("state"));
+        jdbc.update("UPDATE broker_accounts SET enabled=true,mode='EXECUTE' WHERE owner_username='brokeradmin'");
+        // Silver: 0.01 app lot is 1 oz, but 0.01 Octa lot is 50 oz. Never sent 50 times too large.
+        var silver=signal("broker-it-silver").put("sym","XAGUSD");
+        broker.afterSignalSaved("brokeradmin","auto-signals","broker-it-silver",null,silver.toString());
+        assertEquals("BLOCKED",order("broker-it-silver").get("state"));
+        assertTrue(((String)order("broker-it-silver").get("state_reason")).contains("smallest order"));
+        assertEquals(0,new java.math.BigDecimal("0.02").compareTo(BrokerMirrorService.brokerVolume("XAGUSD",java.math.BigDecimal.ONE)));
+
         // 4) Kill switch blocks new entries; audit trail holds every step.
         mvc.perform(post("/api/v1/broker/kill-switch").cookie(admin.cookies).header("X-CSRF-Token",admin.csrf).contentType(MediaType.APPLICATION_JSON)
             .content("{\"on\":true}")).andExpect(status().isOk()).andExpect(jsonPath("$.account.kill_switch").value(true));

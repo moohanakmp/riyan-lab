@@ -119,4 +119,21 @@ class BackgroundFeedsTest {
   var out=json.createObjectNode().put("price",1).put("quoteAt",1);timedFeeds(market,clock).refreshQuote("XAGUSD",out);
   assertFalse(out.has("price"));assertTrue(out.has("quoteError"));
  }
+ @Test void failedSpotQuoteNeverLeavesRawPerpBars()throws Exception{
+  var market=mock(MarketDataController.class);
+  when(market.publicData(anyString())).thenReturn(org.springframework.http.ResponseEntity.status(503).body("index down"));
+  var feeds=new BackgroundFeeds(market,json);
+  java.util.function.Supplier<com.fasterxml.jackson.databind.node.ObjectNode> perp=()->{var out=json.createObjectNode();
+   for(var list:java.util.List.of(out.putArray("five"),out.putObject("bars").putArray("15m")))list.addObject().put("t",0).put("o",2010).put("h",2010).put("l",2010).put("c",2010);return out;};
+  var none=perp.get();feeds.refreshQuote("XAUUSD",none);
+  assertFalse(none.has("five"));assertTrue(none.path("bars").isEmpty());assertTrue(none.has("scalpError"));assertFalse(none.has("price"));
+  // With a recently measured basis the same bars are moved to spot instead.
+  feeds.metalBasis("XAUUSD",2000,0,none,System.currentTimeMillis());
+  var field=BackgroundFeeds.class.getDeclaredField("lastBasis");field.setAccessible(true);
+  @SuppressWarnings("unchecked") var basis=(java.util.Map<String,double[]>)field.get(feeds);
+  basis.put("XAUUSD",new double[]{2000d/2010,System.currentTimeMillis()});
+  var known=perp.get();feeds.refreshQuote("XAUUSD",known);
+  assertEquals(2000,known.path("five").path(0).path("l").asDouble(),1e-6);assertEquals(2000,known.path("bars").path("15m").path(0).path("c").asDouble(),1e-6);
+  assertFalse(known.has("price"),"no quote is invented");
+ }
 }

@@ -1,6 +1,6 @@
 'use strict';
 // Background status/settings only; the existing browser signal loops remain intact.
-let backgroundUser='',backgroundEnabled=true,backgroundDigest='',backgroundBusy=false,backgroundStatus=null;
+let backgroundUser='',backgroundEnabled=true,backgroundDigest='',backgroundServerSeen='',backgroundBusy=false,backgroundStatus=null;
 async function backgroundRefresh(){
   if(typeof currentUser==='undefined'||!currentUser||currentUser.role==='guest')return;
   if(backgroundBusy||basketDemo.modePending)return;backgroundBusy=true;
@@ -13,6 +13,15 @@ async function backgroundRefresh(){
       // Opening the app on another device must not silently replace the active server
       // strategy. Adopt the saved server settings; only a later local change is sent.
       if(backgroundAdoptSettings(status.settings))backgroundDigest=JSON.stringify(backgroundSettings());
+      backgroundServerSeen=JSON.stringify([status.enabled,status.settings]);
+    }else{
+      // Another device changed the settings: take them over, unless this device has its own unsent change.
+      const seen=JSON.stringify([status.enabled,status.settings]);
+      if(seen!==backgroundServerSeen&&JSON.stringify(backgroundSettings())===backgroundDigest){
+        backgroundEnabled=status.enabled!==false;
+        if(backgroundAdoptSettings(status.settings))backgroundDigest=JSON.stringify(backgroundSettings());
+      }
+      backgroundServerSeen=seen;
     }
     backgroundStatus=status;
     if(status.calendarHealth){
@@ -36,6 +45,11 @@ function backgroundAdoptSettings(saved){
   for(const k of ['target','maxLoss','goal','dayStop','timeStopMin'])if(!(Number.isFinite(+next[k])&&+next[k]>0))next[k]=SCALP_DEF[k];else next[k]=+next[k];
   next.maxLoss=Math.min(next.maxLoss,4);next.dayStop=Math.min(next.dayStop,8);
   scalpCfg=next;saveScalpCfg();
+  // Basket mode is one switch per account, not per device. An open local basket stays managed either way.
+  if(typeof saved.basketEnabled==='boolean'){
+    const basket=saved.basketEnabled&&saved.basketModeVersion===2;
+    if(basket!==!!basketDemo.enabled){basketDemo.enabled=basket;basketDemo.modeVersion=2;basketSave();}
+  }
   try{if(typeof renderScalpLive==='function'&&document.getElementById('tsc')?.style.display!=='none')renderScalpLive();}catch(e){}
   return true;
 }

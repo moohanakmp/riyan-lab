@@ -28,8 +28,9 @@ MT5 terminal + RiyanLabBridge EA  ──poll──►  /api/v1/broker/connector/
 
 | Control | Default | Where enforced |
 |---|---|---|
-| Mode | **DRY_RUN** (record only, never sent) | Server |
-| Mirroring enabled | Off until you switch it on | Server |
+| Mode | **DRY_RUN** (new entries are recorded only, never sent) | Server |
+| Mirroring enabled | Off until you switch it on. Off, dry-run and the kill switch stop **new entries**; positions already open are still closed and moved to break-even with the app trade | Server |
+| Contract size | The broker order has the same ounces/coins as the paper trade. Octa silver is 5,000 oz a lot, so the smallest order (0.01 lot = 50 oz) is larger than the app's 1 oz paper trade: silver entries are **blocked**, not oversized | Server and EA 1.11+ (`SYMBOL_TRADE_CONTRACT_SIZE`) |
 | Kill switch | Off; when on, queued entries are blocked and no new entries are sent | Server |
 | Max lot | 0.01 (cap 1.00) | Server and EA (`MaxLotHardCap`) |
 | Daily loss limit | 20 USD, closed + floating, IST day | Server |
@@ -39,10 +40,13 @@ MT5 terminal + RiyanLabBridge EA  ──poll──►  /api/v1/broker/connector/
 | Max slippage | 0.15 % against the app's entry price (better prices accepted up to 5× that), and never more than 25 % of the stop distance (EA input `MaxSlipOfStop`); a price already past the SL is rejected | EA |
 | Account identity | Terminal login/server must match the Broker tab | Server and EA (`ExpectedLogin`) |
 | Real-money account | Refused | Server needs `RIYAN_BROKER_LIVE_ENABLED=true` **and** typed-login confirmation in the tab; EA needs `AllowRealAccount=true` |
-| Duplicate protection | An order without a report becomes `UNKNOWN` and is never re-sent; it is resolved from the positions the terminal reports | Server and EA |
+| Duplicate protection | An entry without a report becomes `UNKNOWN` and is never re-sent; it is resolved from the positions the terminal reports | Server and EA |
 
 App closes the signal (WIN/LOSS/BE) → a CLOSE is queued for the broker position.
-App moves the stop to break-even → a MODIFY moves the broker SL to the fill price.
+App moves the stop to break-even → a MODIFY moves the broker SL to the fill price (queued even before the fill is confirmed).
+A CLOSE or MODIFY that was rejected or not reported is sent again after 30 s, 60 s, 2 min … up to every 15 min for as long
+as the terminal still shows the position. A filled order that is in neither the positions nor the closes for 10 minutes is
+released with an unknown result; check it in MT5 history.
 The broker-side SL and final TP stay on the position as a backstop if the app is asleep.
 
 ## Setup (demo first)
@@ -82,7 +86,8 @@ Header `X-Riyan-Connector-Token: <token>`; bodies are `application/x-www-form-ur
 * Poll fields: `login, server, mode(demo|real|contest), company, currency, balance, equity, tradeAllowed, ea, build,
   positions` (`ticket|comment|symbol|BUY/SELL|volume|open|sl|tp|profit;…`), `closes` (`positionId|entryComment|closePrice|profit|utcTime;…`).
 * Poll response: first line `OK|…`, `IDLE|…` or `HALT|reason`, then
-  `CMD|id|clientId|OPEN/MODIFY/CLOSE/PING|symbol|side|volume|sl|tp|entryRef|maxSlipPct|parentTicket|END`.
+  `CMD|id|clientId|OPEN/MODIFY/CLOSE/PING|symbol|side|volume|sl|tp|entryRef|maxSlipPct|parentTicket|END|maxUnits`
+  (`maxUnits` is filled for OPEN only; older EAs ignore it).
 * Report fields: `clientId, status(FILLED|REJECTED|DONE), ticket, price, volume, retcode, message, time, login, balance, equity`.
 
 The EA has not been compiled in CI (no MetaTrader toolchain there). Compile it in MetaEditor and run it on demo first.

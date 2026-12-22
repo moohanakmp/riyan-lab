@@ -76,7 +76,7 @@ public class BackgroundFeeds {
         return out;
     }
     void refreshQuote(String sym,ObjectNode out){
-        boolean btc=sym.equals("BTCUSD");
+        boolean btc=sym.equals("BTCUSD"),rebased=false;
         try{
             // Metals: OKX spot index (updates about every second). gold-api.com was dropped on 2026-11-30:
             // it matched COMEX futures (Yahoo GC=F), ~$22 (0.6%) above spot that day, so
@@ -96,13 +96,23 @@ public class BackgroundFeeds {
                 var five=out.path("five");
                 double ratio=metalBasis(sym,price,at,five,now);
                 if(!(ratio>.9&&ratio<1.1)){out.remove("five");out.put("scalpError","Quote / candle mismatch exceeds 10%");out.put("error","Quote / candle mismatch exceeds 10%");}
-                else{
-                    out.put("basis",ratio);
-                    for(var k:five)scale((ObjectNode)k,ratio);
-                    for(String tf:List.of("15m","1h","4h"))for(var k:out.path("bars").path(tf))scale((ObjectNode)k,ratio);
-                }
+                else{rebase(out,ratio);rebased=true;}
             }
-        }catch(Exception e){if(e instanceof InterruptedException)Thread.currentThread().interrupt();out.remove(List.of("price","quoteAt"));out.put("quoteError",safeError(e));}
+        }catch(Exception e){if(e instanceof InterruptedException)Thread.currentThread().interrupt();out.remove(List.of("price","quoteAt"));out.put("quoteError",safeError(e));
+            // Raw perp bars sit dollars away from spot, so an open trade could be closed on a level spot never touched.
+            // Without a quote, use the last measured basis; with none, give the scanner no metal bars at all.
+            if(!btc&&!rebased){
+                double[] prev=lastBasis.get(sym);
+                if(prev!=null&&clock()-prev[1]<BASIS_REUSE_MS)rebase(out,prev[0]);
+                else{out.remove("five");out.putObject("bars");out.put("scalpError","Spot quote unavailable; candles not used");}
+            }
+        }
+    }
+    static final long BASIS_REUSE_MS=30*60_000L;
+    private static void rebase(ObjectNode out,double ratio){
+        out.put("basis",ratio);
+        for(var k:out.path("five"))scale((ObjectNode)k,ratio);
+        for(String tf:List.of("15m","1h","4h"))for(var k:out.path("bars").path(tf))scale((ObjectNode)k,ratio);
     }
     private final Map<String,double[]> lastBasis=new ConcurrentHashMap<>(); // sym -> {factor, at}
     private static void scale(ObjectNode k,double f){for(String key:List.of("o","h","l","c"))k.put(key,k.path(key).asDouble()*f);}

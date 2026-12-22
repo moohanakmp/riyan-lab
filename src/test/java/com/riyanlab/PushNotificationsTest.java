@@ -43,4 +43,17 @@ class PushNotificationsTest {
         var s=PushNotifications.message("low-profit",json.readTree("{\"sym\":\"XAGUSD\",\"dir\":\"SELL\",\"entry\":31.2,\"sl\":31.3,\"tp\":31.1}"));
         assertTrue(s[1].startsWith("Low Profit entry 31.2"));assertFalse((m[1]+s[1]).toLowerCase().contains("profit of"));
     }
+    @Test void pushServiceOutageBacksOffAndKeepsTheDevice()throws Exception{
+        var jdbc=mock(JdbcTemplate.class);var client=mock(java.net.http.HttpClient.class);
+        when(jdbc.queryForList(startsWith("SELECT id,endpoint"),any(Object[].class))).thenReturn(List.of(Map.of("id",7L,"endpoint","https://fcm.googleapis.com/fcm/send/x")));
+        when(jdbc.queryForList(startsWith("SELECT public_key"))).thenReturn(List.of());
+        when(jdbc.update(startsWith("INSERT INTO push_vapid"),any(),any())).thenReturn(1);
+        when(client.send(any(),any())).thenThrow(new java.io.IOException("down"));
+        var push=new PushNotifications(jdbc,json,mock(AuthService.class),client);
+        long[] now={0};push.clock=()->now[0];
+        for(;now[0]<30*60_000L;now[0]+=15_000)push.sendFor("u"); // half an hour of 15 s cycles
+        verify(client,atMost(8)).send(any(),any());verify(client,atLeast(4)).send(any(),any());
+        verify(jdbc,never()).update(eq("DELETE FROM push_subscriptions WHERE id=?"),any(Object[].class));
+        verify(jdbc,atLeastOnce()).update(contains("interval '7 days'"),any(Object[].class));
+    }
 }

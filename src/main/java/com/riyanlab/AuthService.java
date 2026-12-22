@@ -59,8 +59,8 @@ public class AuthService {
             if (!"staging".equalsIgnoreCase(appEnvironment)) {
                 throw new IllegalStateException("RIYAN_BOOTSTRAP_ADMIN_RESET is permitted in staging only");
             }
-            if (!validUsername(bootstrapUser) || bootstrapPassword == null || bootstrapPassword.length() < 12) {
-                throw new IllegalStateException("Staging admin reset requires valid username and 12+ char password");
+            if (!validUsername(bootstrapUser) || bootstrapPassword == null || bootstrapPassword.length() < 12 || tooLong(bootstrapPassword)) {
+                throw new IllegalStateException("Staging admin reset requires valid username and a password of 12+ characters and at most 72 bytes");
             }
             int updated = jdbc.update("""
                 UPDATE auth_users SET password_hash=?, active=true, failed_logins=0,
@@ -75,8 +75,8 @@ public class AuthService {
             System.out.println("Staging admin credential recovered. IMPORTANT: remove RIYAN_BOOTSTRAP_ADMIN_RESET after one successful deploy.");
             return;
         }
-        if (!validUsername(bootstrapUser) || bootstrapPassword == null || bootstrapPassword.length() < 12) {
-            System.err.println("Riyan Lab: configure RIYAN_BOOTSTRAP_ADMIN_USER and RIYAN_BOOTSTRAP_ADMIN_PASSWORD (12+ chars) to create the first admin.");
+        if (!validUsername(bootstrapUser) || bootstrapPassword == null || bootstrapPassword.length() < 12 || tooLong(bootstrapPassword)) {
+            System.err.println("Riyan Lab: configure RIYAN_BOOTSTRAP_ADMIN_USER and RIYAN_BOOTSTRAP_ADMIN_PASSWORD (12+ chars, at most 72 bytes) to create the first admin.");
             return;
         }
         jdbc.update("INSERT INTO auth_users(username,password_hash,role) VALUES(?,?,'admin') ON CONFLICT(username) DO NOTHING",
@@ -253,11 +253,13 @@ public class AuthService {
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid role");
         };
     }
+    /** BCrypt refuses more than 72 bytes; accented letters and emoji take several bytes each. */
+    static boolean tooLong(String password){return password.getBytes(StandardCharsets.UTF_8).length>72;}
     private void validatePassword(String role, String password) {
         int required=minimumPasswordLength(role);
-        if(password == null || password.length()<required || password.length()>256)
+        if(password == null || password.length()<required || tooLong(password))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                "Password for "+role+" must contain at least "+required+" characters (maximum 256)");
+                "Password for "+role+" must contain at least "+required+" characters (maximum 72 bytes, about 72 letters)");
     }
     public void createUser(Identity actor,String username,String password,String role) {
         // "--" separates owner and key in record ids ("<user>--..."), so it cannot appear inside a new username.

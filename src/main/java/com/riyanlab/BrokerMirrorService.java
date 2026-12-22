@@ -32,14 +32,27 @@ import java.util.*;
  *    AND the admin confirmed live trading by typing the account login in the Broker tab.
  *  - Kill switch, max lot, max open positions, max orders/day, daily loss and stale-signal expiry
  *    are enforced both when an order is queued and again right before it is handed to the EA.
- *  - Nothing is ever re-dispatched automatically: an order without a broker report becomes UNKNOWN
- *    and is resolved from the positions the terminal reports, so a slow network cannot double-fill.
+ *  - An OPEN is never re-dispatched: without a broker report it becomes UNKNOWN and is resolved from
+ *    the positions the terminal reports, so a slow network cannot double-fill.
+ *  - A CLOSE or break-even move is repeated (with growing pauses) while the terminal still shows the
+ *    position, because giving up would leave real money unmanaged. Both are harmless to repeat.
+ *  - Mirroring off, dry-run and the kill switch stop new entries only. Positions the app already
+ *    opened are still closed and moved to break-even with the app trade.
+ *  - App lots are converted to broker lots by contract size (Octa silver is 5,000 oz a lot, the app's
+ *    is 100 oz). An order whose real size would exceed the paper size is blocked.
  *  - The broker password never reaches this server. Only a SHA-256 hash of the connector token is stored.
  */
 @Service
 public class BrokerMirrorService {
     static final Set<String> MIRRORED_TYPES=Set.of("auto-signals","manual-signals");
     private static final Set<String> SYMBOLS=Set.of("XAUUSD","XAGUSD","BTCUSD");
+    /** Units (oz or BTC) in one lot: what the app counts, and what Octa's MT5 symbols use (octabroker.com, 2026-12-22). */
+    static final Map<String,BigDecimal> APP_CONTRACT=Map.of("XAUUSD",new BigDecimal(100),"XAGUSD",new BigDecimal(100),"BTCUSD",BigDecimal.ONE);
+    static final Map<String,BigDecimal> BROKER_CONTRACT=Map.of("XAUUSD",new BigDecimal(100),"XAGUSD",new BigDecimal(5000),"BTCUSD",BigDecimal.ONE);
+    static final long MISSING_POSITION_MS=10*60_000L;
+    /** Order id -> when the verified terminal first stopped reporting that FILLED position. A restart starts the wait again. */
+    private final Map<Long,Long> missingSince=new java.util.concurrent.ConcurrentHashMap<>();
+    java.util.function.LongSupplier clock=System::currentTimeMillis; // injectable for tests
     private static final String IST_TODAY="date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'";
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
@@ -71,11 +84,11 @@ public class BrokerMirrorService {
     }
 
     void onSignal(String owner,String type,String sourceId,String previousRaw,String nextRaw) {
-        var accounts=jdbc.queryForList("SELECT * FROM broker_accounts WHERE owner_username=? AND enabled=true FOR UPDATE",owner);
+        var accounts=jdbc.queryForList("SELECT * FROM broker_accounts WHERE owner_username=? FOR UPDATE",owner);
         if(accounts.isEmpty())return;
         Map<String,Object> acct=accounts.getFirst();
-        if("auto-signals".equals(type)&&!bool(acct,"mirror_auto"))return;
-        if("manual-signals".equals(type)&&!bool(acct,"mirror_manual"))return;
+        // These switches stop new entries only; a position that is already open stays managed below.
+        boolean mayOpen=bool(acct,"enabled")&&bool(acct,"auto-signals".equals(type)?"mirror_auto":"mirror_manual");
         long accountId=num(acct,"id").longValue();
         JsonNode next=parse(nextRaw),prev=previousRaw==null?null:parse(previousRaw);
         String status=signalStatus(next);
@@ -83,7 +96,7 @@ public class BrokerMirrorService {
             accountId,type,sourceId);
         if(existing.isEmpty()) {
             // Only fresh entries are mirrored; signals that existed before linking stay app-only.
-            if(prev!=null||!"OPEN".equals(status))return;
+            if(!mayOpen||prev!=null||!"OPEN".equals(status))return;
             createOpen(acct,type,sourceId,owner,next);
             return;
         }
@@ -103,10 +116,10 @@ public class BrokerMirrorService {
         }
         boolean beNow=next.path("beMoved").asBoolean(false),beBefore=prev!=null&&prev.path("beMoved").asBoolean(false);
         if(beNow&&!beBefore) {
-            if("FILLED".equals(state)) {
-                BigDecimal be=order.get("fill_price")!=null?(BigDecimal)order.get("fill_price"):(BigDecimal)order.get("entry_ref");
-                queueChild(acct,order,"MODIFY",be,"App moved stop to break-even");
-            } else event(orderId,accountId,"SIGNAL_BREAKEVEN","app",Map.of("orderState",state));
+            // Before the fill is confirmed the stop is left empty: the EA then uses the position's own open price.
+            if(Set.of("FILLED","QUEUED","DISPATCHED","UNKNOWN").contains(state))
+                queueChild(acct,order,"MODIFY",(BigDecimal)order.get("fill_price"),"App moved stop to break-even");
+            else event(orderId,accountId,"SIGNAL_BREAKEVEN","app",Map.of("orderState",state));
         }
     }
 
@@ -116,12 +129,12 @@ public class BrokerMirrorService {
         BigDecimal entry=decimal(s,"entry","price"),sl=decimal(s,"sl","stopLoss");
         BigDecimal tp=decimal(s,"tp3");if(tp==null)tp=decimal(s,"tp","tp2","tp1");
         BigDecimal lot=decimal(s,"lot");if(lot==null)lot=new BigDecimal("0.01");
-        BigDecimal volume=lot.min((BigDecimal)acct.get("max_lot")).setScale(2,RoundingMode.DOWN);
+        BigDecimal volume=brokerVolume(sym,lot).min((BigDecimal)acct.get("max_lot")).setScale(2,RoundingMode.DOWN);
         String brokerSymbol=mapSymbol(acct,sym);
         long id=jdbc.queryForObject("SELECT nextval(pg_get_serial_sequence('broker_orders','id'))",Long.class);
         String clientId="RL-"+id;
         String state,reason;
-        String invalid=validatePlan(acct,sym,dir,entry,sl,tp,volume);
+        String invalid=validatePlan(acct,sym,dir,entry,sl,tp,volume,lot);
         if(invalid==null)invalid=staleSignal(acct,s);
         if(invalid!=null){state="BLOCKED";reason=invalid;}
         else if("DRY_RUN".equals(acct.get("mode"))){state="DRY_RUN";reason="Dry-run mode: recorded only, not sent to broker";}
@@ -138,7 +151,7 @@ public class BrokerMirrorService {
         event(id,accountId,"ORDER_CREATED","app",d);
     }
 
-    private String validatePlan(Map<String,Object> acct,String sym,String dir,BigDecimal entry,BigDecimal sl,BigDecimal tp,BigDecimal volume) {
+    private String validatePlan(Map<String,Object> acct,String sym,String dir,BigDecimal entry,BigDecimal sl,BigDecimal tp,BigDecimal volume,BigDecimal appLot) {
         if(!SYMBOLS.contains(sym))return "Unsupported symbol "+sym;
         if(!allowedSymbols(acct).contains(sym))return sym+" is not in the allowed symbol list";
         if(!Set.of("BUY","SELL").contains(dir))return "Invalid direction";
@@ -146,8 +159,17 @@ public class BrokerMirrorService {
         int sign="BUY".equals(dir)?1:-1;
         if(entry.subtract(sl).signum()*sign<=0)return "Stop loss is on the wrong side of entry";
         if(tp!=null&&tp.subtract(entry).signum()*sign<=0)return "Take profit is on the wrong side of entry";
-        if(volume.compareTo(new BigDecimal("0.01"))<0)return "Volume below broker minimum 0.01";
+        if(volume.compareTo(new BigDecimal("0.01"))<0) {
+            BigDecimal units=appLot.multiply(APP_CONTRACT.get(sym)),smallest=BROKER_CONTRACT.get(sym).movePointLeft(2);
+            return units.compareTo(smallest)<0?"Paper size is "+s(units)+" units but the broker's smallest order (0.01 lot) is "+s(smallest)+"; not sent because the real risk would be larger"
+                :"Volume below broker minimum 0.01";
+        }
         return null;
+    }
+    /** Same number of ounces (or coins) as the paper trade, expressed in broker lots. */
+    static BigDecimal brokerVolume(String sym,BigDecimal appLot) {
+        if(!APP_CONTRACT.containsKey(sym))return appLot;
+        return appLot.multiply(APP_CONTRACT.get(sym)).divide(BROKER_CONTRACT.get(sym),8,RoundingMode.DOWN);
     }
 
     /** Risk gate for a new OPEN. floating/openPositions come from the terminal when known. */
@@ -242,7 +264,12 @@ public class BrokerMirrorService {
                 jdbc.update("UPDATE broker_orders SET state='CANCELLED',state_reason='Position already closed at broker',updated_at=now() WHERE parent_id=? AND state='QUEUED'",oid);
             }
         }
-        // 2) Never re-send: a dispatch without a report becomes UNKNOWN until positions resolve it.
+        // A row released below as "missing" is taken back if its position shows up again.
+        for(String[] r:identityOk?positions:List.<String[]>of())if(r[1].startsWith("RL-"))
+            for(var row:jdbc.queryForList("UPDATE broker_orders SET state='FILLED',closed_at=NULL,state_reason='Position found in terminal again',updated_at=now() WHERE account_id=? AND client_order_id=? AND action='OPEN' AND state='CLOSED' AND close_price IS NULL AND profit_usd IS NULL AND closed_at>now()-interval '7 days' RETURNING id",accountId,r[1]))
+                event(num(row,"id").longValue(),accountId,"REOPENED","connector",Map.of("ticket",r[0]));
+        if(identityOk&&p.containsKey("positions")){releaseMissing(accountId,positions);retryChildren(accountId,positions);}
+        // 2) Never re-send an OPEN: a dispatch without a report becomes UNKNOWN until positions resolve it.
         for(var r:jdbc.queryForList("UPDATE broker_orders SET state='UNKNOWN',state_reason='No broker report within 120s; awaiting terminal reconciliation',updated_at=now() WHERE account_id=? AND state='DISPATCHED' AND dispatched_at<now()-interval '120 seconds' RETURNING id",accountId))
             event(num(r,"id").longValue(),accountId,"UNKNOWN","server",Map.of());
         for(var r:jdbc.queryForList("UPDATE broker_orders SET state='EXPIRED',state_reason='Signal older than max signal age; not chased',updated_at=now() WHERE account_id=? AND action='OPEN' AND state='QUEUED' AND created_at<now()-make_interval(secs=>?::double precision) RETURNING id",
@@ -265,7 +292,7 @@ public class BrokerMirrorService {
         StringBuilder out=new StringBuilder();
         var queued=jdbc.queryForList("""
             SELECT o.*,p.broker_ticket AS parent_ticket,p.state AS parent_state FROM broker_orders o LEFT JOIN broker_orders p ON p.id=o.parent_id
-            WHERE o.account_id=? AND o.state='QUEUED' ORDER BY o.id LIMIT 5 FOR UPDATE OF o SKIP LOCKED
+            WHERE o.account_id=? AND o.state='QUEUED' ORDER BY o.action='CLOSE' DESC,o.id LIMIT 5 FOR UPDATE OF o SKIP LOCKED
             """,accountId);
         boolean execute="EXECUTE".equals(acct.get("mode"))&&bool(acct,"enabled");
         int openNow=ours;
@@ -273,7 +300,7 @@ public class BrokerMirrorService {
             long oid=num(o,"id").longValue();String action=(String)o.get("action");
             boolean ping="PING".equals(action);
             if(halt!=null&&!ping)continue;
-            if(!ping&&!execute)continue;
+            if("OPEN".equals(action)&&!execute)continue;
             if("OPEN".equals(action)) {
                 String reason=gate(acct,floating,openNow);
                 if(reason!=null){setState(oid,"BLOCKED",reason);event(oid,accountId,"BLOCKED","server",Map.of("reason",reason));continue;}
@@ -288,7 +315,7 @@ public class BrokerMirrorService {
             event(oid,accountId,"DISPATCHED","server",Map.of("accountMode",mode,"login",login));
             out.append(String.join("|","CMD",String.valueOf(oid),(String)o.get("client_order_id"),action,
                 s(o.get("broker_symbol")),s(o.get("side")),s(o.get("volume")),s(o.get("stop_loss")),s(o.get("take_profit")),
-                s(o.get("entry_ref")),s(acct.get("max_slippage_pct")),s(o.get("parent_ticket")),"END")).append('\n');
+                s(o.get("entry_ref")),s(acct.get("max_slippage_pct")),s(o.get("parent_ticket")),"END",maxUnits(o))).append('\n');
         }
         String head=halt!=null?"HALT|"+halt:!execute?"IDLE|"+(bool(acct,"enabled")?"Dry-run mode":"Mirroring disabled")
             :bool(acct,"kill_switch")?"OK|Kill switch ON: no new entries":"OK|Ready";
@@ -318,10 +345,66 @@ public class BrokerMirrorService {
                 jdbc.update("UPDATE broker_orders SET state='REJECTED',broker_retcode=?,broker_message=?,state_reason='Broker or EA rejected',updated_at=now() WHERE id=?",retcode,message,oid);
             } else if("DONE".equals(status)&&!"OPEN".equals(action)) {
                 jdbc.update("UPDATE broker_orders SET state='DONE',broker_retcode=?,broker_message=?,state_reason='Confirmed by terminal',updated_at=now() WHERE id=?",retcode,message,oid);
-                if("MODIFY".equals(action))jdbc.update("UPDATE broker_orders SET stop_loss=?,updated_at=now() WHERE id=?",o.get("stop_loss"),o.get("parent_id"));
+                if("MODIFY".equals(action)){
+                    Object stop=o.get("stop_loss")!=null?o.get("stop_loss"):positiveOrNull(p.get("price"));
+                    if(stop!=null)jdbc.update("UPDATE broker_orders SET stop_loss=?,updated_at=now() WHERE id=?",stop,o.get("parent_id"));
+                }
             } else throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid status for "+action);
             return "OK\n";
         });
+    }
+
+    /** Largest size in units this OPEN may have; the EA checks it against the symbol's real contract size. */
+    private static String maxUnits(Map<String,Object> o) {
+        BigDecimal contract=BROKER_CONTRACT.get(s(o.get("symbol")));
+        return "OPEN".equals(o.get("action"))&&contract!=null?s(((BigDecimal)o.get("volume")).multiply(contract)):"";
+    }
+
+    /** A FILLED order in neither the positions nor the closes for 10 minutes (EA offline past its history, or another
+     *  login linked) no longer holds an open-position slot. Its result is unknown and stays empty. */
+    private void releaseMissing(long accountId,List<String[]> positions) {
+        Set<String> open=new HashSet<>();for(String[] r:positions){open.add(r[0]);open.add(r[1]);}
+        long now=clock.getAsLong();
+        for(var o:jdbc.queryForList("SELECT id,client_order_id,broker_ticket FROM broker_orders WHERE account_id=? AND action='OPEN' AND state='FILLED'",accountId)) {
+            long id=num(o,"id").longValue();
+            if(open.contains(s(o.get("client_order_id")))||open.contains(s(o.get("broker_ticket")))){missingSince.remove(id);continue;}
+            Long since=missingSince.putIfAbsent(id,now);
+            if(since==null||now-since<MISSING_POSITION_MS)continue;
+            missingSince.remove(id);
+            jdbc.update("UPDATE broker_orders SET state='CLOSED',closed_at=now(),state_reason='Not in the terminal for 10 min and no close report; result unknown, check MT5 history',updated_at=now() WHERE id=?",id);
+            jdbc.update("UPDATE broker_orders SET state='CANCELLED',state_reason='Position no longer in terminal',updated_at=now() WHERE parent_id=? AND state='QUEUED'",id);
+            event(id,accountId,"POSITION_MISSING","server",Map.of("clientOrderId",s(o.get("client_order_id"))));
+        }
+    }
+
+    /** Repeats a CLOSE or break-even move that did not take effect while the position is still open.
+     *  Pauses grow 30 s, 60 s, 2 min ... up to 15 min; it never gives up while the terminal shows the position. */
+    private void retryChildren(long accountId,List<String[]> positions) {
+        Map<String,String[]> open=new HashMap<>();for(String[] r:positions){open.put(r[0],r);}
+        for(var o:jdbc.queryForList("""
+                SELECT c.id,c.action,c.state,p.broker_ticket,p.side,COALESCE(c.stop_loss,p.fill_price) AS stop,
+                  extract(epoch FROM now()-c.updated_at) AS age,
+                  (SELECT count(*) FROM broker_order_events e WHERE e.order_id=c.id AND e.event='DISPATCHED') AS tries,
+                  EXISTS(SELECT 1 FROM broker_orders x WHERE x.parent_id=p.id AND x.action='CLOSE') AS closing
+                FROM broker_orders c JOIN broker_orders p ON p.id=c.parent_id
+                WHERE c.account_id=? AND p.state='FILLED' AND p.broker_ticket IS NOT NULL
+                  AND (c.action='CLOSE' AND c.state IN ('REJECTED','UNKNOWN','DONE') OR c.action='MODIFY' AND c.state IN ('REJECTED','UNKNOWN'))
+                """,accountId)) {
+            String[] pos=open.get(s(o.get("broker_ticket")));
+            if(pos==null)continue;
+            String action=(String)o.get("action");
+            if("MODIFY".equals(action)) {
+                if(Boolean.TRUE.equals(o.get("closing")))continue;
+                BigDecimal now=positiveOrNull(pos[6]),want=(BigDecimal)o.get("stop");
+                // The terminal already holds this stop or a better one.
+                if(now!=null&&want!=null&&("BUY".equals(o.get("side"))?now.compareTo(want)>=0:now.compareTo(want)<=0))continue;
+            }
+            int tries=Math.max(1,num(o,"tries").intValue());
+            if(num(o,"age").doubleValue()<Math.min(900,30L<<Math.min(5,tries-1)))continue;
+            long id=num(o,"id").longValue();
+            setState(id,"QUEUED","Position still open in terminal; sending again (attempt "+(tries+1)+")");
+            event(id,accountId,action+"_RETRY","server",Map.of("previousState",s(o.get("state")),"attempt",tries+1));
+        }
     }
 
     private Map<String,Object> accountByToken(String token) {

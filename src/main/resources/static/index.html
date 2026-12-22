@@ -1535,7 +1535,7 @@ function riyanPasswordDialog({title,username='',create=false,roleChange=null}){
     const role=create?form.querySelector('#ruRole').value:roleSelected;
     const required=RIYAN_PASSWORD_MIN[role];
     if(!/^[a-zA-Z0-9_-]{3,48}$/.test(name) ||
-       required==null || password.length<required || password.length>256){
+       required==null || password.length<required || new TextEncoder().encode(password).length>72){
       form.querySelector('#ruError').textContent='Invalid username or password: '+riyanPasswordPolicy(role);
       return;
     }
@@ -2219,7 +2219,7 @@ async function bootstrapAll(){
   await Promise.allSettled([loadCandles('BTCUSD','15m'),loadCandles('BTCUSD','1h'),loadCandles('BTCUSD','4h'),fetchMetalOHLC('XAUUSD'),fetchMetalOHLC('XAGUSD')]);
   await quotes;
   calibrateMetal('XAUUSD');calibrateMetal('XAGUSD');lastOhlcSync=Date.now();renderFeedStatus();
-  const t=new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  const t=new Date().toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit'});
   const ok=SYMS.filter(freshQuote).length;
   setSbar(`✓ ${t} IST · ${ok}/3 fresh quotes · ${signalHistory.length+scalpHist.length} accepted entries loaded`);
   evaluateSignals();
@@ -2235,11 +2235,11 @@ async function manualRefresh(){
     await Promise.race([Promise.allSettled([fetchLiveCrypto(),fetchLiveMetals()]),new Promise(r=>setTimeout(r,8000))]);
     renderFeedStatus();
     if(typeof volumeTrapServerSync==='function')volumeTrapServerSync();
-    setSbar(`✓ ${new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'})} IST · ${SYMS.filter(freshQuote).length}/3 fresh quotes · refreshing candles…`);
+    setSbar(`✓ ${new Date().toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit'})} IST · ${SYMS.filter(freshQuote).length}/3 fresh quotes · refreshing candles…`);
   }finally{icon?.classList.remove('spinning');manualRefreshBusy=false;}
   await resyncOHLC();
   calibrateMetal('XAUUSD');calibrateMetal('XAGUSD');renderFeedStatus();
-  setSbar(`✓ ${new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'})} IST · ${SYMS.filter(freshQuote).length}/3 fresh quotes · ${signalHistory.length+scalpHist.length} accepted entries loaded`);
+  setSbar(`✓ ${new Date().toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit'})} IST · ${SYMS.filter(freshQuote).length}/3 fresh quotes · ${signalHistory.length+scalpHist.length} accepted entries loaded`);
   evaluateSignals();
   if(document.getElementById('ts').style.display!=='none')renderSignals();
   if(document.getElementById('tc').style.display!=='none')loadTVChart(true);
@@ -4013,23 +4013,23 @@ function newsTrackHtml(){
     const p=e.pred||{goldDir:'NEUTRAL',conf:50,reasons:[]};
     const when=new Date(e.ts).toLocaleString('en-IN',{weekday:'short',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'});
     html+=`<div class="lvl-row nt-row" style="flex-wrap:wrap"><span style="flex:1;min-width:140px">${basketTxt(e.title)} <span style="color:var(--dim)">(${basketTxt(e.country)})</span><br><span style="color:var(--dim);font-size:9px">${when}${e.forecast?` · F ${basketTxt(e.forecast)}`:''}${e.previous?` · P ${basketTxt(e.previous)}`:''}${e.actual?` · A ${basketTxt(e.actual)}`:''}</span></span>`;
-    html+=`<span class="sent-tag ${dirCls(p.goldDir)}">Gold call: ${p.goldDir}${p.goldDir!=='NEUTRAL'?` · model score ${p.conf}/100`:''}</span>`;
+    html+=`<span class="sent-tag ${dirCls(p.goldDir)}">Gold call: ${basketTxt(p.goldDir)}${p.goldDir!=='NEUTRAL'?` · model score ${basketTxt(p.conf)}/100`:''}</span>`;
     if(!e.graded)html+=`<span class="sent-tag neu">Grading ~45min after release…</span>`;
-    else if(e.ungradeable)html+=`<span class="sent-tag neu">Not graded — ${e.country} event</span>`;
+    else if(e.ungradeable)html+=`<span class="sent-tag neu">Not graded — ${basketTxt(e.country)} event</span>`;
     else{
-      html+=`<span class="sent-tag ${dirCls(e.goldDir)}">Gold moved: ${e.goldDir} (${e.pips>=0?'+':''}${e.pips} pips)</span>`;
+      html+=`<span class="sent-tag ${dirCls(e.goldDir)}">Gold moved: ${basketTxt(e.goldDir)} (${e.pips>=0?'+':''}${basketTxt(e.pips)} pips)</span>`;
       if(p.goldDir==='NEUTRAL')html+=`<span class="sent-tag neu">— no lean, not scored</span>`;
       else if(e.goldDir==='FLAT')html+=`<span class="sent-tag neu">— flat reaction, not scored</span>`;
       else html+=`<span class="sent-tag ${e.matched?'pos':'neg'}">${e.matched?'✓ MATCHED':'✗ MISSED'}</span>`;
     }
-    if(p.reasons&&p.reasons.length)html+=`<div class="nt-why">${p.reasons.map(r=>'• '+r).join('<br>')}${e.late?'<br><i>Reconstructed from data before the release time (app was closed then).</i>':''}</div>`;
+    if(p.reasons&&p.reasons.length)html+=`<div class="nt-why">${p.reasons.map(r=>'• '+basketTxt(r)).join('<br>')}${e.late?'<br><i>Reconstructed from data before the release time (app was closed then).</i>':''}</div>`;
     html+=`</div>`;
   });
   if(next.length){
     html+=`<div class="it" style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">🔮 Next events — live gold call (updates until release)<button class="qa" style="padding:4px 10px;font-size:10.5px" onclick="evwReopen()">⚡ Open live popup</button></div>`;
     next.forEach(e=>{const p=e.pred||{goldDir:'NEUTRAL',conf:50,reasons:[]};
       const when=new Date(e.ts).toLocaleString('en-IN',{weekday:'short',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'});
-      html+=`<div class="lvl-row nt-row" style="flex-wrap:wrap"><span style="flex:1;min-width:140px">${basketTxt(e.title)} <span style="color:var(--dim)">(${basketTxt(e.country)})</span><br><span style="color:var(--dim);font-size:9px">${when}${e.forecast?` · F ${basketTxt(e.forecast)}`:''}${e.previous?` · P ${basketTxt(e.previous)}`:''}</span></span><span class="sent-tag ${dirCls(p.goldDir)}">Gold call: ${p.goldDir}${p.goldDir!=='NEUTRAL'?` · model score ${p.conf}/100`:''}</span><div class="nt-why">${(p.reasons||[]).map(r=>'• '+r).join('<br>')}</div></div>`;});
+      html+=`<div class="lvl-row nt-row" style="flex-wrap:wrap"><span style="flex:1;min-width:140px">${basketTxt(e.title)} <span style="color:var(--dim)">(${basketTxt(e.country)})</span><br><span style="color:var(--dim);font-size:9px">${when}${e.forecast?` · F ${basketTxt(e.forecast)}`:''}${e.previous?` · P ${basketTxt(e.previous)}`:''}</span></span><span class="sent-tag ${dirCls(p.goldDir)}">Gold call: ${basketTxt(p.goldDir)}${p.goldDir!=='NEUTRAL'?` · model score ${basketTxt(p.conf)}/100`:''}</span><div class="nt-why">${(p.reasons||[]).map(r=>'• '+basketTxt(r)).join('<br>')}</div></div>`;});
   }
   html+=`<div style="font-size:9.5px;color:var(--dim);margin-top:6px">Both columns are in GOLD terms. The call uses only pre-release information (consensus forecast vs previous → USD lean, 36h gold-news tone, gold's 4h drift and 24h trend). Graded on real XAU/USD 15m candles ~45 min after release; moves smaller than 0.15 ATR count as flat.</div>`;
   html+=`</div></div>`;
@@ -4120,7 +4120,7 @@ function evwRender(g,items,phase,diff,flipped,nextG){
   const lead=items[0],p=lead.pred||{goldDir:'NEUTRAL',conf:50,reasons:[]};
   const cls=p.goldDir==='BULLISH'?'up':p.goldDir==='BEARISH'?'dn':'nt';
   const arrow=d=>d==='BULLISH'?'▲':d==='BEARISH'?'▼':'—';
-  const callTxt=p.goldDir==='NEUTRAL'?'NO CLEAR LEAN':`${arrow(p.goldDir)} ${p.goldDir} ${p.conf}%`;
+  const callTxt=p.goldDir==='NEUTRAL'?'NO CLEAR LEAN':`${arrow(p.goldDir)} ${basketTxt(p.goldDir)} ${basketTxt(p.conf)}%`;
   const when=new Date(g.ts).toLocaleString('en-IN',{weekday:'short',hour:'2-digit',minute:'2-digit'});
   const multi=items.length>1;
   const mt=goldMicroTrend(10);
@@ -4141,18 +4141,18 @@ function evwRender(g,items,phase,diff,flipped,nextG){
   const dots=phase==='final'&&evw.checks.length?`<div class="evp-dots">${evw.checks.map(c=>`<i class="${c.dir==='BULLISH'?'up':c.dir==='BEARISH'?'dn':'nt'}"></i>`).join('')}<span>last ${evw.checks.length} checks</span></div>`:'';
   const evList=multi?`<div class="evp-evs">${items.map(e=>`<div class="evp-ev"><span><b>${basketTxt(e.title)}</b> <em>${basketTxt(e.country)}${e.forecast?` · F ${basketTxt(e.forecast)}`:''}${e.previous?` · P ${basketTxt(e.previous)}`:''}</em></span>${(()=>{const c=e.predSolo&&e.predSolo.parts?e.predSolo.parts.cons:0;return`<i class="${c>0?'up':c<0?'dn':'nt'}" title="this release's own forecast lean">${c>0?'▲':c<0?'▼':'—'}</i>`;})()}</div>`).join('')}</div>`:'';
   const cadence=phase==='watch'?'re-scored every 5 min':phase==='final'?'re-checked every 5 s · news every 60 s':'updated every 5 s';
-  const then=nextG?`<div class="evp-then">Then: ${nextG.items.length>1?nextG.items.length+' events':nextG.items[0].title} at ${new Date(nextG.ts).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'})}</div>`:'';
+  const then=nextG?`<div class="evp-then">Then: ${nextG.items.length>1?nextG.items.length+' events':basketTxt(nextG.items[0].title)} at ${new Date(nextG.ts).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'})}</div>`:'';
   el.innerHTML=`
-    <div class="evp-pill" onclick="evwToggleMin()"><span class="evp-bolt">⚡</span><b>${multi?items.length+' events':lead.title}</b><span class="evp-cd" data-cd="${g.ts}">${phase==='live'?'LIVE':fmtCountdown(diff)}</span><span class="evp-badge ${cls}">${arrow(p.goldDir)}</span></div>
+    <div class="evp-pill" onclick="evwToggleMin()"><span class="evp-bolt">⚡</span><b>${multi?items.length+' events':basketTxt(lead.title)}</b><span class="evp-cd" data-cd="${g.ts}">${phase==='live'?'LIVE':fmtCountdown(diff)}</span><span class="evp-badge ${cls}">${arrow(p.goldDir)}</span></div>
     <div class="evp-body">
       <div class="evp-top"><span class="evp-lbl"><i class="evp-dot"></i>${label}</span><span class="evp-btns"><button onclick="evwToggleMin()" aria-label="Minimise">▾</button><button onclick="evwClose()" aria-label="Close">✕</button></span></div>
       <div class="evp-title">${multi?`${items.length} releases at the same time`:`${basketTxt(lead.title)} <span>${basketTxt(lead.country)}</span>`}</div>
-      <div class="evp-sub">${when}${!multi&&lead.forecast?` · F ${lead.forecast}`:''}${!multi&&lead.previous?` · P ${lead.previous}`:''}${multi?' · one combined gold call':''}</div>
+      <div class="evp-sub">${when}${!multi&&lead.forecast?` · F ${basketTxt(lead.forecast)}`:''}${!multi&&lead.previous?` · P ${basketTxt(lead.previous)}`:''}${multi?' · one combined gold call':''}</div>
       ${evList}
       <div class="evp-row"><div class="evp-call ${cls}${flipped?' flip':''}"><small>${multi?'COMBINED GOLD CALL':'GOLD CALL'}</small>${callTxt}</div><div class="evp-count"><small>${phase==='live'?'SINCE RELEASE':'RELEASE IN'}</small><b class="evp-cd" data-cd="${g.ts}">${phase==='live'?fmtCountdown(-diff):fmtCountdown(diff)}</b></div></div>
-      <div class="evp-bar"><i class="${cls}" style="width:${p.goldDir==='NEUTRAL'?50:p.conf}%"></i></div>
+      <div class="evp-bar"><i class="${cls}" style="width:${p.goldDir==='NEUTRAL'?50:Number(p.conf)||50}%"></i></div>
       ${mid}${dots}
-      <div class="evp-why">${(p.reasons||[]).slice(0,multi?5:4).map(r=>'• '+r).join('<br>')}</div>
+      <div class="evp-why">${(p.reasons||[]).slice(0,multi?5:4).map(r=>'• '+basketTxt(r)).join('<br>')}</div>
       ${then}
       <div class="evp-foot">${cadence} · call locks at release · ✕ keeps a ⚡ button to reopen</div>
     </div>`;
@@ -5605,9 +5605,13 @@ async function loadNotifData(){
   }catch(e){}
   initEmailJsIfNeeded();
   if(currentUser?.role!=='guest'){
-    if(notifSettings.tgEnabled&&notifSettings.tgToken&&notifSettings.tgChatId&&notifSettings.sendHere!==false)await syncTelegramSettings().catch(()=>{});
-    const server=await refreshTelegramStatus();
-    if(server?.configured&&!notifSettings.tgToken){notifSettings.tgEnabled=server.enabled;notifSettings.tgChatId=server.chatId||notifSettings.tgChatId;}
+    // The server copy wins. This device's copy is sent on open only when the server has none, so an old
+    // device can no longer put back a replaced bot token. "Save" on this device still updates the server.
+    let server=await refreshTelegramStatus();
+    if(server&&!server.configured&&notifSettings.tgEnabled&&notifSettings.tgToken&&notifSettings.tgChatId&&notifSettings.sendHere!==false){
+      await syncTelegramSettings().catch(()=>{});server=await refreshTelegramStatus();
+    }
+    if(server?.configured){notifSettings.tgEnabled=server.enabled;notifSettings.tgChatId=server.chatId||notifSettings.tgChatId;}
   }
 }
 
@@ -6833,7 +6837,7 @@ async function bootApp(){
     renderTrendStrip();
     await checkTrendFlips();
     if(document.getElementById('tpn').style.display!=='none')renderPnl();
-    const t=new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+    const t=new Date().toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit'});
     const ok=SYMS.filter(freshQuote).length;
     setSbar(`✓ ${t} IST · ${ok}/3 fresh quotes · news check ${calendarReady()?'ready':'unavailable'} · ${signalHistory.length+scalpHist.length} accepted entries`);
     if(document.getElementById('ts').style.display!=='none')renderSignals();
@@ -7001,7 +7005,9 @@ async function riyanDrainQueue(paperOnly=false){
     let sent=0;const drainStartedAt=Date.now();
     const tradeTypes=['auto-signals','manual-signals','low-profit','basket-positions','basket-sessions'];
     const terminal=new Set(['HTTP 400','HTTP 403','HTTP 404','HTTP 413','HTTP 422']);
-    for(const [k,item] of Object.entries(pending).filter(([,item])=>!paperOnly||tradeTypes.includes(item.type)).sort((a,b)=>Number(!['auto-signals','manual-signals','low-profit','basket-positions','basket-sessions'].includes(a[1].type))-Number(!['auto-signals','manual-signals','low-profit','basket-positions','basket-sessions'].includes(b[1].type))).slice(0,100)){
+    for(const [k,item] of Object.entries(pending).filter(([,item])=>!paperOnly||tradeTypes.includes(item.type)).sort((a,b)=>Number(!['auto-signals','manual-signals','low-profit','basket-positions','basket-sessions'].includes(a[1].type))-Number(!['auto-signals','manual-signals','low-profit','basket-positions','basket-sessions'].includes(b[1].type)))
+      // Drop what cannot be sent now before taking 100, or a long trade backlog on a second device hides everything after it.
+      .filter(([,item])=>!(item.retryAt&&item.retryAt>drainStartedAt)&&!(tradeTypes.includes(item.type)&&drainStartedAt>=paperEngine.leaseUntil)).slice(0,100)){
       if(!currentUser||currentUser.username!==user||Date.now()-drainStartedAt>6000)break;
       if(item.retryAt&&item.retryAt>Date.now())continue;
       if(['auto-signals','manual-signals','low-profit','basket-positions','basket-sessions'].includes(item.type)&&Date.now()>=paperEngine.leaseUntil)continue;
@@ -7115,13 +7121,13 @@ function riyanSnapshot(){
     });
   }
   signalHistory.forEach(r=>enqueue(r.manual?'manual-signals':'auto-signals',String(r.id),r));
-  enqueue('seven-day','prediction-'+day,{
+  enqueue('seven-day','prediction-'+currentUser.username+'-'+day,{
     date:day,generatedAt:Date.now(),
     forecastEvents:newsTrackRows(7*864e5,true),
     recentActualEvents:newsTrackRows(7*864e5,false)
   });
   const settled=allPaperRows().filter(r=>['WIN','LOSS','BE'].includes(r.outcome));
-  enqueue('pnl','daily-'+day,{
+  enqueue('pnl','daily-'+currentUser.username+'-'+day,{
     date:day,generatedAt:Date.now(),
     totalSignals:signalHistory.length,totalScalps:scalpHist.length,
     closedSignals:settled.length,

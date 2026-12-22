@@ -54,6 +54,7 @@ public class OrderFlowCollector {
         double ctVal;boolean live;long connectedAt,lastTradeAt;
         long firstId=-1,firstMinute=-1;      // first stream trade of the current connection
         long verifiedFrom,verifiedUpTo;      // minutes in [from, upTo) are covered: absent = no trades
+        long connectMergedFor=-1;            // firstId whose connect minute already includes its earlier trades
         boolean needBackfill=true;long backfillRetryAt;String backfill="waiting for stream";long backfillAt,backfillFrom;
         Book(String sym){this.sym=sym;this.tick=TICK.get(sym);this.ctVal=sym.equals("BTCUSD")?1:0;}
     }
@@ -284,8 +285,9 @@ public class OrderFlowCollector {
             }
             if(coveredFrom<=connectMin){
                 Minute m=b.mins.computeIfAbsent(connectMin,k->new Minute(k,false));
-                for(Trade x:connectTrades)m.add(x.ts(),x.id(),x.px(),x.sz(),x.buy(),b.tick);
-                m.partial=false;touch(m);
+                // A failed fill is retried for the same connection: never add those trades a second time.
+                if(b.connectMergedFor!=stopId)for(Trade x:connectTrades)m.add(x.ts(),x.id(),x.px(),x.sz(),x.buy(),b.tick);
+                b.connectMergedFor=stopId;m.partial=false;touch(m);
             }
             return Boolean.TRUE;
         }

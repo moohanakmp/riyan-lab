@@ -75,6 +75,21 @@ class OrderFlowCollectorTest {
         assertEquals(400042/100.0,m7.get("o"));assertEquals(400047/100.0,m7.get("c"));
     }
 
+    @Test void retriedGapFillDoesNotDoubleTheConnectMinute(){
+        // One trade a second for 25 minutes; the stream connects 30 s into the last minute.
+        var history=new ArrayList<long[]>();
+        for(int i=0;i<1500;i++)history.add(new long[]{i+1,T0+i*1000L+1,400000,1,1});
+        int[] calls={0};
+        var c=new OrderFlowCollector(null,json,url->{if(++calls[0]==14)throw new IllegalStateException("HTTP 429");return okxHistory(history,url);});
+        c.pageDelayMs=0;c.clock=()->T0+25*M;c.backfillMs=25*M;
+        var b=c.books.get("XAUUSD");
+        synchronized(b){c.connected(b,T0+24*M+30_000);}
+        for(long[] t:history)if(t[0]>1470)c.onTrade(b,t[0],t[0],t[1],t[2]/100.0,t[3],true);
+        c.backfill(b);assertTrue(b.needBackfill,"first try failed after the connect minute was already filled");
+        c.backfill(b);assertFalse(b.needBackfill);
+        assertEquals(60,b.mins.get(T0+24*M).n);assertEquals(60.0,b.mins.get(T0+24*M).buy,1e-9);
+    }
+
     @Test void failedHistoryKeepsMinutesPartialAndRetries(){
         var c=new OrderFlowCollector(null,json,url->{throw new IllegalStateException("HTTP 429");});c.clock=()->T0+M;
         var b=c.books.get("XAUUSD");
