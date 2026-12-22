@@ -95,8 +95,8 @@ public class OrderFlowCollector {
         conns.put("okx",new Conn("okx","wss://ws.okx.com:8443/ws/v5/public",List.of("XAUUSD","XAGUSD")));
         conns.put("coinbase",new Conn("coinbase","wss://ws-feed.exchange.coinbase.com",List.of("BTCUSD")));
         ticker.scheduleWithFixedDelay(this::tick,1,5,TimeUnit.SECONDS);
-        ticker.scheduleWithFixedDelay(this::flushSafe,15,10,TimeUnit.SECONDS);
-        ticker.scheduleWithFixedDelay(this::prune,5,60,TimeUnit.MINUTES);
+        ticker.scheduleWithFixedDelay(()->{if(!resting())flushSafe();},15,10,TimeUnit.SECONDS);
+        ticker.scheduleWithFixedDelay(()->{if(!resting())prune();},5,60,TimeUnit.MINUTES);
         log("Order flow collector started (backfill "+backfillMs/3600_000L+"h)");
     }
     @PreDestroy public void stop(){
@@ -106,6 +106,9 @@ public class OrderFlowCollector {
         for(Book b:books.values())synchronized(b){disconnected(b,clock.getAsLong());}
         flushSafe();
     }
+    @org.springframework.beans.factory.annotation.Autowired(required=false) QuietHours quiet; // null in unit tests
+    // At night closed minutes wait in memory (unsaved ones are never dropped) and are saved when the database is back in use.
+    private boolean resting(){return quiet!=null&&quiet.resting();}
     void tick(){
         long now=clock.getAsLong();
         try{

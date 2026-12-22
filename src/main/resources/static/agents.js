@@ -385,7 +385,8 @@
     const bg=L?.background,line=document.getElementById('agentBgLine');
     if(line)line.textContent=!bg?(server.errors.lead?'Server status unavailable.':'Checking the server scanner…'):!bg.scannerEnabled?'Server scanner is turned off.':
       (bg.lastScanAgoSeconds>=0&&bg.lastScanAgoSeconds<180?'Server is scanning now (last scan '+bg.lastScanAgoSeconds+' s ago). You can close the app.':'Server scan is not running right now.')+
-      (!bg.keepAwakeConfigured?' This server is not kept awake: on free hosting it sleeps after 15 minutes with no visitors.':bg.keepAwake?' Kept awake for the trading week ('+bg.keepAwakeWindow+').':' Weekend: the free server may sleep until someone opens the app.');
+      (!bg.keepAwakeConfigured?' This server is not kept awake: on free hosting it sleeps after 15 minutes with no visitors.':bg.keepAwake?' Kept awake for the trading week ('+bg.keepAwakeWindow+').':' Weekend: the free server may sleep until someone opens the app.')+
+      (bg.quietHours?' Quiet hours '+bg.quietHours+': no server scans or alerts while the app is closed.':'');
   }
   function open(){refreshServer().then(render);render();renderChat();syncWakeToggle();wakeStart(true);try{root.KmrPush?.sync?.();}catch(e){}}
   function wire(){

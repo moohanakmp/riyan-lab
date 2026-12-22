@@ -359,7 +359,7 @@ public class LeadAgent {
         out.put("scannerEnabled",scanner.enabled());out.put("lastScanAgoSeconds",age<0?-1:age/1000);out.put("phase",scanner.phase());
         // Mirrors KeepAwake.start(): only the staging service pings itself.
         boolean configured=keepAwakeEnabled&&"staging".equalsIgnoreCase(env);
-        out.put("keepAwakeConfigured",configured);out.put("keepAwake",configured&&KeepAwake.inWindow(now));out.put("keepAwakeWindow",KeepAwake.WINDOW_TEXT);
+        out.put("keepAwakeConfigured",configured);out.put("keepAwake",configured&&KeepAwake.inWindow(now));out.put("keepAwakeWindow",KeepAwake.WINDOW_TEXT);out.put("quietHours",configured?QuietHours.TEXT:"");
         return out;
     }
 }
