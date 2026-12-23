@@ -104,4 +104,8 @@ class MarketDataControllerTest {
         for(String url:new String[]{base+"ticker?extra=true",base+"orders",base+"candles?granularity=1800&start=2025-01-01T00:00:00Z&end=2025-01-02T00:00:00Z",base+"candles?granularity=60&start=2025-01-01T00:00:00Z&end=2025-01-02T00:00:00Z",base+"candles?granularity=60&start=2025-01-02T00:00:00Z&end=2025-01-01T00:00:00Z",base+"candles?granularity=60&start=2099-01-01T00:00:00Z&end=2099-01-01T00:01:00Z","https://api.exchange.coinbase.com/products/ETH-USD/ticker",base+"candles?granularity=60&granularity=900&start=2025-01-01T00:00:00Z&end=2025-01-01T01:00:00Z"})
             assertThrows(org.springframework.web.server.ResponseStatusException.class,()->MarketDataController.allowed(url));
     }
+    @Test void shortOutagesAreRetriedWithinTheQuoteAgeLimit(){
+        for(int status:new int[]{500,502,503,504})assertTrue(MarketDataController.errorTtl(status)<30_000,"quotes expire after 30 s");
+        for(int status:new int[]{403,404,418,429,451})assertEquals(60_000,MarketDataController.errorTtl(status));
+    }
 }

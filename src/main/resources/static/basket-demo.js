@@ -3,9 +3,10 @@
 // This module is loaded before the main inline app; its functions run only
 // after the existing authentication and Low Profit app have initialized.
 var basketDemo={enabled:false,active:null,history:[],events:[],lastBars:{},replays:{},updatedAt:0};
-var basketReplayBusy=false;
+var basketReplayBusy=false,basketLoadedFor='';
 function basketKey(){return 'kmr_basket_paper_v1_'+(currentUser?currentUser.username:'anonymous');}
 function basketLoad(){
+  basketLoadedFor=currentUser?currentUser.username:'';
   try{
     var saved=JSON.parse(localStorage.getItem(basketKey())||'null');
     basketDemo=saved&&typeof saved==='object'?

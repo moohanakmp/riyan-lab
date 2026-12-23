@@ -54,6 +54,7 @@ public class OrderFlowCollector {
         double ctVal;boolean live;long connectedAt,lastTradeAt;
         long firstId=-1,firstMinute=-1;      // first stream trade of the current connection
         long verifiedFrom,verifiedUpTo;      // minutes in [from, upTo) are covered: absent = no trades
+        long connectMergedFor=-1;            // firstId whose connect minute already includes its earlier trades
         boolean needBackfill=true;long backfillRetryAt;String backfill="waiting for stream";long backfillAt,backfillFrom;
         Book(String sym){this.sym=sym;this.tick=TICK.get(sym);this.ctVal=sym.equals("BTCUSD")?1:0;}
     }
@@ -94,8 +95,8 @@ public class OrderFlowCollector {
         conns.put("okx",new Conn("okx","wss://ws.okx.com:8443/ws/v5/public",List.of("XAUUSD","XAGUSD")));
         conns.put("coinbase",new Conn("coinbase","wss://ws-feed.exchange.coinbase.com",List.of("BTCUSD")));
         ticker.scheduleWithFixedDelay(this::tick,1,5,TimeUnit.SECONDS);
-        ticker.scheduleWithFixedDelay(this::flushSafe,15,10,TimeUnit.SECONDS);
-        ticker.scheduleWithFixedDelay(this::prune,5,60,TimeUnit.MINUTES);
+        ticker.scheduleWithFixedDelay(()->{if(!resting())flushSafe();},15,10,TimeUnit.SECONDS);
+        ticker.scheduleWithFixedDelay(()->{if(!resting())prune();},5,60,TimeUnit.MINUTES);
         log("Order flow collector started (backfill "+backfillMs/3600_000L+"h)");
     }
     @PreDestroy public void stop(){
@@ -105,6 +106,9 @@ public class OrderFlowCollector {
         for(Book b:books.values())synchronized(b){disconnected(b,clock.getAsLong());}
         flushSafe();
     }
+    @org.springframework.beans.factory.annotation.Autowired(required=false) QuietHours quiet; // null in unit tests
+    // At night closed minutes wait in memory (unsaved ones are never dropped) and are saved when the database is back in use.
+    private boolean resting(){return quiet!=null&&quiet.resting();}
     void tick(){
         long now=clock.getAsLong();
         try{
@@ -284,8 +288,9 @@ public class OrderFlowCollector {
             }
             if(coveredFrom<=connectMin){
                 Minute m=b.mins.computeIfAbsent(connectMin,k->new Minute(k,false));
-                for(Trade x:connectTrades)m.add(x.ts(),x.id(),x.px(),x.sz(),x.buy(),b.tick);
-                m.partial=false;touch(m);
+                // A failed fill is retried for the same connection: never add those trades a second time.
+                if(b.connectMergedFor!=stopId)for(Trade x:connectTrades)m.add(x.ts(),x.id(),x.px(),x.sz(),x.buy(),b.tick);
+                b.connectMergedFor=stopId;m.partial=false;touch(m);
             }
             return Boolean.TRUE;
         }

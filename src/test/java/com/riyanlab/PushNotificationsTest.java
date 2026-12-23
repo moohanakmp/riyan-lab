@@ -43,4 +43,32 @@ class PushNotificationsTest {
         var s=PushNotifications.message("low-profit",json.readTree("{\"sym\":\"XAGUSD\",\"dir\":\"SELL\",\"entry\":31.2,\"sl\":31.3,\"tp\":31.1}"));
         assertTrue(s[1].startsWith("Low Profit entry 31.2"));assertFalse((m[1]+s[1]).toLowerCase().contains("profit of"));
     }
+    @Test void aDeviceInBackoffStillGetsTheAlertLater()throws Exception{
+        var jdbc=mock(JdbcTemplate.class);var client=mock(java.net.http.HttpClient.class);
+        String phone="https://web.push.apple.com/phone",laptop="https://fcm.googleapis.com/fcm/send/laptop";
+        when(jdbc.queryForList(startsWith("SELECT id,endpoint FROM push_subscriptions WHERE username"),any(Object[].class))).thenReturn(List.of(Map.of("id",1L,"endpoint",phone),Map.of("id",2L,"endpoint",laptop)));
+        when(jdbc.queryForList(startsWith("SELECT id,endpoint FROM push_subscriptions WHERE id"),any(Object[].class))).thenReturn(List.of(Map.of("id",1L,"endpoint",phone)));
+        when(jdbc.queryForList(startsWith("SELECT public_key"))).thenReturn(List.of());
+        when(jdbc.update(startsWith("INSERT INTO push_vapid"),any(),any())).thenReturn(1);
+        int[] phoneCode={503},phoneCalls={0};
+        when(client.send(any(),any())).thenAnswer(call->{var r=mock(java.net.http.HttpResponse.class);boolean p=((java.net.http.HttpRequest)call.getArgument(0)).uri().toString().equals(phone);
+            if(p)phoneCalls[0]++;when(r.statusCode()).thenReturn(p?phoneCode[0]:201);return r;});
+        var push=new PushNotifications(jdbc,json,mock(AuthService.class),client);long[] now={0};push.clock=()->now[0];
+        assertEquals(1,push.sendFor("u"));push.sendOwed();assertEquals(1,phoneCalls[0],"waits first");
+        phoneCode[0]=201;now[0]=31_000;push.sendOwed();assertEquals(2,phoneCalls[0]);
+        now[0]=62_000;push.sendOwed();assertEquals(2,phoneCalls[0],"delivered once");
+    }
+    @Test void pushServiceOutageBacksOffAndKeepsTheDevice()throws Exception{
+        var jdbc=mock(JdbcTemplate.class);var client=mock(java.net.http.HttpClient.class);
+        when(jdbc.queryForList(startsWith("SELECT id,endpoint"),any(Object[].class))).thenReturn(List.of(Map.of("id",7L,"endpoint","https://fcm.googleapis.com/fcm/send/x")));
+        when(jdbc.queryForList(startsWith("SELECT public_key"))).thenReturn(List.of());
+        when(jdbc.update(startsWith("INSERT INTO push_vapid"),any(),any())).thenReturn(1);
+        when(client.send(any(),any())).thenThrow(new java.io.IOException("down"));
+        var push=new PushNotifications(jdbc,json,mock(AuthService.class),client);
+        long[] now={0};push.clock=()->now[0];
+        for(;now[0]<30*60_000L;now[0]+=15_000)push.sendFor("u"); // half an hour of 15 s cycles
+        verify(client,atMost(8)).send(any(),any());verify(client,atLeast(4)).send(any(),any());
+        verify(jdbc,never()).update(eq("DELETE FROM push_subscriptions WHERE id=?"),any(Object[].class));
+        verify(jdbc,atLeastOnce()).update(contains("interval '7 days'"),any(Object[].class));
+    }
 }

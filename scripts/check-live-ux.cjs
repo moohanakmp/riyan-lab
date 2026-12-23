@@ -35,7 +35,7 @@ const {extract}=require('../src/main/resources/background/scanner.cjs');
  const ctx=vm.createContext({console,JSON,Object,Number,Math,Date,String,Array,Promise,setInterval(){},
   localStorage:{getItem:k=>stored[k]??null,setItem:(k,v)=>{stored[k]=v;}},
   document:{readyState:'complete',getElementById:()=>null,addEventListener(){}},
-  currentUser:{username:'kalai',role:'admin'},basketDemo:{enabled:false,modePending:false},
+  currentUser:{username:'kalai',role:'admin'},basketDemo:{enabled:false,modePending:false},basketLoadedFor:'kalai',
   calendarCacheAt:0,renderCalendarHealth(){},fetchEconCalendar:async()=>{},
   riyanApi:async(url,opts)=>{if(url.endsWith('/settings')){posts.push(JSON.parse(opts.body));return {saved:true};}return status;}});
  const html=fs.readFileSync('src/main/resources/static/index.html','utf8');
@@ -52,7 +52,7 @@ const {extract}=require('../src/main/resources/background/scanner.cjs');
  // Accounts without saved settings keep the previous behaviour (first open saves them).
  const posts2=[];status={enabled:true,state:'SCANNING'};
  ctx.riyanApi=async(url,opts)=>{if(url.endsWith('/settings')){posts2.push(1);return {saved:true};}return status;};
- ctx.currentUser={username:'newuser',role:'user'};await vm.runInContext('backgroundRefresh()',ctx);
+ ctx.currentUser={username:'newuser',role:'user'};ctx.basketLoadedFor='newuser';await vm.runInContext('backgroundRefresh()',ctx);
  assert.equal(posts2.length,1);
 
  // ── News: stored server headlines are retried before the second public fallback ──

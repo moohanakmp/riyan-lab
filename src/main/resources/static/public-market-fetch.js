@@ -54,7 +54,7 @@ var PublicMarketFetch=(()=>{
      const retry=Number(r.headers.get('Retry-After'));
      cooldowns.set(u.hostname,{status:r.status,until:Date.now()+Math.max(r.status===429?60000:900000,Number.isFinite(retry)?Math.max(0,retry)*1000:0)});
     }
-    cache.set(key,{until:Date.now()+(r.ok?(/\/price\/|\/ticker$/.test(u.pathname)?3000:30000):60000),response:r.clone()});
+    cache.set(key,{until:Date.now()+(r.ok?(/\/price\/|\/ticker$/.test(u.pathname)?3000:30000):r.status>=500?5000:60000),response:r.clone()});
     if(cache.size>64)cache.delete(cache.keys().next().value);
     return r;
    })();pending.set(key,task);

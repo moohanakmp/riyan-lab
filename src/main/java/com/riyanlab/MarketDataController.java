@@ -147,7 +147,7 @@ public class MarketDataController {
             int status=upstream.statusCode();
             if(status==429)providerCooldown.merge(uri.getHost(),System.currentTimeMillis()+retryDelay(upstream.headers()),Math::max);
             // Preserve bans/rate limits as unavailable. Never switch hosts to bypass them.
-            long ttl=status==200?(uri.getHost().equals("www.okx.com")&&uri.getQuery().contains("after=")?3600000:uri.getPath().contains("/chart/")?60000:(uri.getPath().contains("klines")||uri.getPath().endsWith("/candles"))?30000:uri.getPath().endsWith("/stats")?60000:3000):60000;
+            long ttl=status==200?(uri.getHost().equals("www.okx.com")&&uri.getQuery().contains("after=")?3600000:uri.getPath().contains("/chart/")?60000:(uri.getPath().contains("klines")||uri.getPath().endsWith("/candles"))?30000:uri.getPath().endsWith("/stats")?60000:3000):errorTtl(status);
             String body=status==200?upstream.body():"{\"error\":\"Market provider unavailable\",\"upstreamStatus\":"+status+"}";
             if(body.length()>2_000_000)throw new IllegalStateException("Oversized market response");
             Cached result=new Cached(body,status==200?200:503,now+ttl);
@@ -157,6 +157,8 @@ public class MarketDataController {
         catch(Exception e){throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Market feed timed out or unavailable");}
         finally{permits.release();}
     }
+    /** A single 5xx is usually over in seconds and quotes expire after 30 s, so retry soon. Rate limits and refusals wait a minute. */
+    static long errorTtl(int status){return status>=500?5000:60000;}
     static long retryDelay(java.net.http.HttpHeaders headers) {
         String value=headers.firstValue("Retry-After").orElse("");
         try { return Math.max(60000,Math.min(3600000,Math.multiplyExact(Long.parseLong(value),1000))); }

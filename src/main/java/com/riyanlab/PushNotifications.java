@@ -60,6 +60,8 @@ public class PushNotifications {
             INSERT INTO push_subscriptions(username,endpoint,device) VALUES(?,?,?)
             ON CONFLICT(endpoint) DO UPDATE SET username=EXCLUDED.username,device=EXCLUDED.device,failures=0,last_error=''
             """,u.username(),endpoint,device.substring(0,Math.min(80,device.length())));
+        // Turning alerts on again is a fresh start: forget earlier failures.
+        for(var row:jdbc.queryForList("SELECT id FROM push_subscriptions WHERE endpoint=?",endpoint))retryWait.remove(((Number)row.get("id")).longValue());
         return Map.of("saved",true);
     }
     @PostMapping("/unsubscribe") public Map<String,Object> unsubscribe(HttpServletRequest request,@RequestBody JsonNode input){
@@ -70,7 +72,7 @@ public class PushNotifications {
         var u=user(request,true);
         if(jdbc.queryForObject("SELECT count(*) FROM push_subscriptions WHERE username=?",Long.class,u.username())==0)throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Turn on alerts on this device first");
         jdbc.update("INSERT INTO push_alerts(username,record_type,source_id,title,body) VALUES(?,'test',?,?,?)",u.username(),UUID.randomUUID().toString(),"KMR alerts are on","This device will be told about new paper signals from the server scan, even with the app closed.");
-        return Map.of("sent",sendFor(u.username()));
+        return Map.of("sent",sendFor(u.username(),true));
     }
     /** Read by the service worker after a push. Cookie session; only the account's own recent alerts. */
     @GetMapping("/inbox") public List<Map<String,Object>> inbox(HttpServletRequest request){
@@ -96,6 +98,7 @@ public class PushNotifications {
             jdbc.update("DELETE FROM push_alerts WHERE created_at<now()-interval '7 days'");
             var users=jdbc.queryForList("SELECT DISTINCT username FROM push_alerts WHERE sent_at IS NULL AND created_at>now()-interval '30 minutes'");
             for(var row:users)sendFor((String)row.get("username"));
+            sendOwed();
             // Alerts nobody can receive (no device left, or too old) are dropped, not left waiting.
             jdbc.update("DELETE FROM push_alerts a WHERE sent_at IS NULL AND (created_at<=now()-interval '30 minutes' OR NOT EXISTS(SELECT 1 FROM push_subscriptions s WHERE s.username=a.username))");
         }catch(Exception e){org.slf4j.LoggerFactory.getLogger(PushNotifications.class).warn("Push cycle failed: {}",e.getClass().getSimpleName());}
@@ -130,18 +133,42 @@ public class PushNotifications {
         b.append(". Paper only. Check the app before acting.");
         return new String[]{title,LeadAgent.clip(b.toString(),400)};
     }
-    int sendFor(String username){
-        var subs=jdbc.queryForList("SELECT id,endpoint FROM push_subscriptions WHERE username=?",username);
-        int ok=0;
-        for(var s:subs){
-            long id=((Number)s.get("id")).longValue();int code=send((String)s.get("endpoint"));
-            if(code>=200&&code<300){ok++;jdbc.update("UPDATE push_subscriptions SET failures=0,last_error='',last_sent_at=now() WHERE id=?",id);}
-            else if(code==404||code==410)jdbc.update("DELETE FROM push_subscriptions WHERE id=?",id);
-            else jdbc.update("UPDATE push_subscriptions SET failures=failures+1,last_error=? WHERE id=?",code<0?"Push service unreachable":"Push service HTTP "+code,id);
+    private final Map<Long,long[]> retryWait=new java.util.concurrent.ConcurrentHashMap<>(); // subscription -> {failed tries, next try at}
+    java.util.function.LongSupplier clock=System::currentTimeMillis; // injectable for tests
+    // Devices that missed an alert another device of the same account received: subscription -> missed at.
+    private final Map<Long,Long> owed=new java.util.concurrent.ConcurrentHashMap<>();
+    int sendFor(String username){return sendFor(username,false);}
+    private boolean waiting(long id){long[] wait=retryWait.get(id);return wait!=null&&clock.getAsLong()<wait[1];}
+    /** Reach late devices once their pause is over. The inbox they then read covers 30 minutes. */
+    void sendOwed(){
+        for(var e:new ArrayList<>(owed.entrySet())){
+            long id=e.getKey();
+            if(clock.getAsLong()-e.getValue()>30*60_000L){owed.remove(id);continue;}
+            if(waiting(id))continue;
+            var sub=jdbc.queryForList("SELECT id,endpoint FROM push_subscriptions WHERE id=?",id);
+            if(sub.isEmpty()||attempt(id,(String)sub.getFirst().get("endpoint")))owed.remove(id);
         }
-        jdbc.update("DELETE FROM push_subscriptions WHERE username=? AND failures>=20",username);
+    }
+    int sendFor(String username,boolean now){
+        var subs=jdbc.queryForList("SELECT id,endpoint FROM push_subscriptions WHERE username=?",username);
+        int ok=0;var missed=new ArrayList<Long>();
+        for(var s:subs){
+            long id=((Number)s.get("id")).longValue();
+            if((now||!waiting(id))&&attempt(id,(String)s.get("endpoint"))){ok++;owed.remove(id);}
+            else missed.add(id);
+        }
+        if(ok>0)for(long id:missed)owed.putIfAbsent(id,clock.getAsLong());
+        // An outage must not unsubscribe a phone: only 404/410 below, or a week without one delivery, removes it.
+        jdbc.update("DELETE FROM push_subscriptions WHERE username=? AND failures>=20 AND COALESCE(last_sent_at,created_at)<now()-interval '7 days'",username);
         if(ok>0)jdbc.update("UPDATE push_alerts SET sent_at=now() WHERE username=? AND sent_at IS NULL",username);
         return ok;
+    }
+    private boolean attempt(long id,String endpoint){
+            int code=send(endpoint);
+            if(code>=200&&code<300){retryWait.remove(id);jdbc.update("UPDATE push_subscriptions SET failures=0,last_error='',last_sent_at=now() WHERE id=?",id);return true;}
+            else if(code==404||code==410){retryWait.remove(id);jdbc.update("DELETE FROM push_subscriptions WHERE id=?",id);}
+            else{long[] wait=retryWait.get(id);long tries=wait==null?1:wait[0]+1;retryWait.put(id,new long[]{tries,clock.getAsLong()+Math.min(600_000L,15_000L<<Math.min(6,tries))});jdbc.update("UPDATE push_subscriptions SET failures=failures+1,last_error=? WHERE id=?",code<0?"Push service unreachable":"Push service HTTP "+code,id);}
+            return false;
     }
     int send(String endpoint){
         if(!allowedEndpoint(endpoint))return 410;
