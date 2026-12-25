@@ -439,7 +439,7 @@
     h+='<details><summary>Every year</summary><div class="ai-scroll"><table><thead><tr><th>Year</th><th>Move</th><th>Better side</th><th>Highest</th><th>Lowest</th></tr></thead><tbody>'+
       (sf?'<tr><th>'+(r.live?'So far':'Chosen')+'</th><td class="'+tone(sf.ret)+'">'+pct(sf.ret)+'</td><td>'+(r.live?'not finished':sideOf(sf.ret,s.cost))+'</td><td>'+pct(sf.up)+'</td><td>'+pct(sf.down)+'</td></tr>':'')+
       s.rows.map(y=>'<tr><th>'+y.year+'</th><td class="'+tone(y.ret)+'">'+pct(y.ret)+'</td><td>'+sideOf(y.ret,s.cost)+'</td><td>'+pct(y.up)+'</td><td>'+pct(y.down)+'</td></tr>').join('')+'</tbody></table></div></details>';
-    h+='<p class="ai-foot">'+esc(r.hist.source)+'. '+(r.hist.futures?'Futures history is used for percentage moves only; contract changes can add or remove about 1% around some month ends. ':'')+(r.hist.stale?'This copy is more than 6 hours old. ':'')+'Entry is the last close before the range and exit is the last close inside it.</p></section>';
+    h+='<p class="ai-foot">'+esc(r.hist.source)+'. '+(r.hist.closesOnly?'One rate a day: real highs and lows were wider, and each day can lag the market by about a day. ':'')+(r.hist.futures?'Futures history is used for percentage moves only; contract changes can add or remove about 1% around some month ends. ':'')+(r.hist.stale?'This copy is more than 6 hours old. ':'')+'Entry is the last close before the range and exit is the last close inside it.</p></section>';
     return h;
   }
   const sideOf=(ret,cost)=>ret>cost?'BUY':-ret>cost?'SELL':'neither';

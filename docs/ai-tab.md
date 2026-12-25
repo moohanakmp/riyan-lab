@@ -5,9 +5,10 @@ Code: `static/ai.js` (rules and panel), `LongHistory.java` (daily history). Chec
 
 ## Same dates in past years
 
-- History: `GET /api/v1/market/history/daily?symbol=`. Gold and silver are COMEX futures from Yahoo (25 years), Bitcoin is Coinbase (since July 2015). Kept in memory for 6 hours, never in the database. The last good copy is served if the provider fails.
+- History: `GET /api/v1/market/history/daily?symbol=`. Gold and silver are the National Bank of Ukraine's official daily rates ([open data](https://bank.gov.ua/en/open-data/api-dev)) divided by its dollar rate, since 2001. If that fails, COMEX futures from Yahoo (25 years) are the backup; Yahoo refused Render's shared address with HTTP 429 on 2026-12-25. Bitcoin is Coinbase (since July 2015). All three are loaded once at startup and logged. Kept in memory for 6 hours, never in the database. The last good copy is served if the provider fails.
 - Entry is the last close before the range, exit the last close inside it. Only ranges that ended before the chosen From date count. A year with a gap at either end is skipped and named.
-- Futures are used for percentage moves only, never as a price. They are not adjusted when one contract replaces the next, which can shift about 1 point between neighbouring periods around some month ends.
+- The official rate is one value a day and can lag the market by about a day. Against futures since 2016, one-month moves had a correlation of 0.97 and one-week moves 0.79 (gold) and 0.87 (silver). Without highs and lows, the worst and best moves are understated.
+- History is used for percentage moves only, never as a price. Futures are not adjusted when one contract replaces the next, which can shift about 1 point between neighbouring periods around some month ends.
 - A range in progress is measured on spot, from the last daily close before it to the live price. Finished ranges are shown in percent only.
 - A lean needs all of: 8 or more years; a 95% Wilson interval that excludes the normal up rate for any window of that length; a median move better than normal by more than costs; the older and newer halves agreeing; and a positive average without the best year. Bitcoin is capped at a weak lean.
 
@@ -52,6 +53,6 @@ Costs: spread and slippage are added to the risk and taken from the reward. Limi
 
 The replay gave no past-years points and took no unconfirmed market entries. Eight random price series through the same script (before the last rule fixes) averaged about -0.1R, roughly the cost of trading, so the script itself is not biased. The combined 95% range is about -0.53R to -0.05R. 15m and 4H were not replayed.
 
-**Past-years leans, weekly ranges, up to 20 earlier years.** Gold: 32 leans, 50% right. Silver: 39 leans, 49% right. Monthly ranges gave too few leans to judge (5 and 12).
+**Past-years leans, weekly ranges, up to 20 earlier years.** On the official rates, gold: 32 leans, 56% right; silver: 52 leans, 60% right. On futures: 50% of 32 and 49% of 39. With so few leans, all of these are within luck. Monthly ranges gave too few leans to judge (5 and 9).
 
 Do not tune the rules on these same candles and call the result an improvement. Test any change on data it has not seen, and update `REPLAY` in `ai.js` when a rule changes.

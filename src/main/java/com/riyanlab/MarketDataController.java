@@ -65,6 +65,15 @@ public class MarketDataController {
                 }
                 return u;
             }
+            // National Bank of Ukraine open data: official daily rates for gold, silver and the dollar.
+            if("bank.gov.ua".equals(u.getHost())){
+                var m=java.util.regex.Pattern.compile("start=(\\d{8})&end=(\\d{8})&valcode=(xau|xag|usd)&sort=exchangedate&order=asc&json").matcher(String.valueOf(u.getQuery()));
+                if(!"/NBU_Exchange/exchange_site".equals(u.getPath())||!m.matches())throw new IllegalArgumentException();
+                var day=java.time.format.DateTimeFormatter.BASIC_ISO_DATE;
+                long days=java.time.LocalDate.parse(m.group(2),day).toEpochDay()-java.time.LocalDate.parse(m.group(1),day).toEpochDay();
+                if(days<0||days>5200)throw new IllegalArgumentException();
+                return u;
+            }
             if("query1.finance.yahoo.com".equals(u.getHost())){
                 // Delayed futures reference history, never a broker/execution price feed.
                 if(!Set.of("GC=F","SI=F","PL=F","PA=F","6E=F","6B=F","6J=F","6A=F","6C=F","6S=F","6N=F")
