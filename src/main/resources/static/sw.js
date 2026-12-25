@@ -1,4 +1,4 @@
-const CACHE='riyan-lab-v36-ai';
+const CACHE='riyan-lab-v37-ai-history';
 const ASSETS=['/','/index.html','/manifest.json'];
 self.addEventListener('install',event=>{
   event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(ASSETS)).then(()=>self.skipWaiting()));
