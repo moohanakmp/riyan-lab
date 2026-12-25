@@ -76,7 +76,9 @@ public class MarketDataController {
                 }
                 if(!q.keySet().equals(Set.of("interval","range")))throw new IllegalArgumentException();
                 String range=Map.of("1m","5d","5m","1mo","15m","1mo","30m","1mo","60m","1y","1d","5y").get(q.get("interval"));
-                if(range==null||!range.equals(q.get("range")))throw new IllegalArgumentException();
+                // 25 years of daily bars: the past-years comparison on the AI tab (LongHistory caches it for hours).
+                boolean longDaily="1d".equals(q.get("interval"))&&"25y".equals(q.get("range"))&&Set.of("/v8/finance/chart/GC=F","/v8/finance/chart/SI=F").contains(u.getPath());
+                if(!longDaily&&(range==null||!range.equals(q.get("range"))))throw new IllegalArgumentException();
                 return u;
             }
             if("api.exchange.coinbase.com".equals(u.getHost())){
