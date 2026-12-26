@@ -12,6 +12,12 @@ services:
         sync: false
       - key: DB_PASSWORD
         sync: false
+      - key: BACKUP_DATABASE_URL
+        sync: false
+      - key: BACKUP_DB_USER
+        sync: false
+      - key: BACKUP_DB_PASSWORD
+        sync: false
       - key: DB_SCHEMA
         value: riyan_lab_staging
       - key: APP_ENV
