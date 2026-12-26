@@ -633,3 +633,11 @@ body:not(.today-view) .today-chart-bar{display:none}
 #tai .ai-items{margin:0;padding:0 0 0 26px;font-size:13px;line-height:1.5}
 #tai .ai-items li{padding:8px 0;border-bottom:1px solid var(--orbit-line,#253653);color:var(--mut)}#tai .ai-items li:last-child{border:0}
 #tai .ai-items b{display:block;font-weight:600;color:var(--txt)}#tai .ai-items span{display:block;overflow-wrap:anywhere}
+
+/* Narrow phones: icon above label, so all five bottom buttons fit without cutting off Tools. */
+@media (max-width:389px){
+  #tabsRow{padding-left:4px!important;padding-right:4px!important;gap:2px!important}
+  #tabsRow>button,#tabsRow>#orbitalMore{flex:1 1 0!important;min-width:0!important}
+  #tabsRow>button,#orbitalMore>summary{display:flex!important;flex-direction:column!important;align-items:center;justify-content:center;gap:2px!important;padding:4px 0!important;font-size:11px!important}
+  #tabsRow>button :is(i,svg),#orbitalMore>summary :is(i,svg){margin:0!important}
+}

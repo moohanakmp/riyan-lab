@@ -28,7 +28,9 @@ public class MarketDataController {
         long[] b=userBudget.compute(user,(k,v)->v==null||now-v[0]>=60_000L?new long[]{now,0}:v);
         synchronized(b){return ++b[1]<=USER_UPSTREAM_PER_MINUTE;}
     }
-    private final Semaphore permits=new Semaphore(6);
+    static final int MAX_UPSTREAM=6;
+    static final long PERMIT_WAIT_MS=3000; // with the 8 s provider timeout this stays inside the browser's 12 s limit
+    private final Semaphore permits=new Semaphore(MAX_UPSTREAM);
     private final Map<String,Long> providerCooldown=new ConcurrentHashMap<>();
     private final Object[] requestLocks=new Object[32];
     { Arrays.setAll(requestLocks,i->new Object()); }
@@ -152,7 +154,9 @@ public class MarketDataController {
         if(saved!=null&&saved.until>now)return response(saved);
         if(providerCooldown.getOrDefault(uri.getHost(),0L)>now)
             return response(new Cached("{\"error\":\"Market provider rate limited; retry after cooldown\",\"upstreamStatus\":429}",503,0));
-        if(!permits.tryAcquire())throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Market feed busy");
+        // Opening the app asks for many feeds at once. Queue briefly instead of failing the ones past the limit.
+        try{if(!permits.tryAcquire(PERMIT_WAIT_MS,java.util.concurrent.TimeUnit.MILLISECONDS))throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Market feed busy");}
+        catch(InterruptedException e){Thread.currentThread().interrupt();throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Market request interrupted");}
         try{
             var upstream=client.send(java.net.http.HttpRequest.newBuilder(uri).header("User-Agent","RiyanLab/1.0 public-market-data").timeout(Duration.ofSeconds(8)).GET().build(),HttpResponse.BodyHandlers.ofString());
             int status=upstream.statusCode();
