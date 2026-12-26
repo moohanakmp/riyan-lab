@@ -95,7 +95,7 @@ public class LongHistory {
                 boolean all=true;
                 for(String symbol:List.of("XAUUSD","XAGUSD","BTCUSD"))try{history(symbol);}catch(RuntimeException e){all=false;}
                 if(all)return;
-                try{Thread.sleep(10*RETRY_MS);}catch(InterruptedException e){return;}
+                try{Thread.sleep(Math.min(10,1L<<attempt)*RETRY_MS);}catch(InterruptedException e){return;}
             }
         },"long-history-preload");
         t.setDaemon(true);t.start();
