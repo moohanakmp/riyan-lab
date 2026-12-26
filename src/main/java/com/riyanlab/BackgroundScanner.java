@@ -121,6 +121,8 @@ public class BackgroundScanner {
     record LedgerRow(String type,String id,String status,long updated,String payload){}
     static final class LedgerCache{final Map<String,LedgerRow> rows=new HashMap<>();long latest=0,fullAt=0;}
     private final Map<String,LedgerCache> ledgerCache=new java.util.concurrent.ConcurrentHashMap<>();
+    /** The application moved to its other database: reload the ledger from there. */
+    void forgetLedger(){ledgerCache.clear();}
     List<LedgerRow> recentLedger(String user,long now){
         var cache=ledgerCache.computeIfAbsent(user,u->new LedgerCache());
         boolean full=now-cache.fullAt>=LEDGER_FULL_MS;

@@ -2,6 +2,7 @@ package com.riyanlab;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -40,8 +41,9 @@ public class RecordController {
     private final AuthService auth;
     private final PaperTradingService paper;
     private final BrokerMirrorService broker;
-    public RecordController(JdbcTemplate jdbc,AuthService auth,PaperTradingService paper,BrokerMirrorService broker) {
-        this.jdbc=jdbc;this.auth=auth;this.paper=paper;this.broker=broker;
+    private final ObjectProvider<FailoverDataSource> failover;
+    public RecordController(JdbcTemplate jdbc,AuthService auth,PaperTradingService paper,BrokerMirrorService broker,ObjectProvider<FailoverDataSource> failover) {
+        this.jdbc=jdbc;this.auth=auth;this.paper=paper;this.broker=broker;this.failover=failover;
     }
     private String table(String type) {
         String mapped=TABLES.get(type);
@@ -62,7 +64,13 @@ public class RecordController {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,"User-scoped key required");
     }
     @GetMapping("/health")
-    public Map<String,String> health() {return Map.of("status","UP");}
+    public Map<String,String> health() {
+        // Never queries the database: KeepAwake calls this during the quiet hours too.
+        var db=failover.getIfAvailable();
+        if(db==null)return Map.of("status","UP");
+        return Map.of("status","UP","database",db.onReplica()?"replica":"original",
+            "replicaSyncedAt",db.lastSyncAt()==0?"never":java.time.Instant.ofEpochMilli(db.lastSyncAt()).toString());
+    }
 
     @GetMapping("/records/{type}")
     public List<Map<String,Object>> list(@PathVariable String type,HttpServletRequest request,
