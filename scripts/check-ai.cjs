@@ -37,6 +37,15 @@ s=A.seasonal(daily((y,m,d)=>noise(y,m,d)+.002),opt);assert.equal(s.ups,15);asser
 // A pattern that stopped halfway is not a pattern.
 assert.equal(A.seasonal(daily((y,m,d)=>noise(y,m,d)+(m===3?(y>2018?-.004:.004):0)),opt).verdict,'NO CLEAR EDGE');
 assert.equal(A.seasonal(daily(noise),{...opt,years:5}).verdict,'NOT ENOUGH HISTORY');
+// Year labels in the graph never overlap, keep their order and stay inside the chart.
+const spots=A.spreadOut([50,52,51,199,200],14,12,200),sorted=[...spots].sort((a,b)=>a-b);
+assert(sorted.every((y,i)=>y>=12&&y<=200&&(!i||y-sorted[i-1]>=14-1e-9)));assert(spots[0]<spots[2]&&spots[2]<spots[1]&&spots[3]<spots[4]);
+assert.equal(A.pathAt([[0,0],[2,.01],[5,.03]],4),.01);assert.equal(A.pathAt([[0,0],[2,.01]],9),.01);
+// Leap years stay on the calendar: no line leaves the graph and its last value is that year's move.
+for(const [from,to] of [['2026-02-16','2026-03-20'],['2024-02-16','2024-03-20'],['2026-12-21','2027-03-05']]){
+  const z=A.seasonal(daily(noise),{...opt,from:D(from),to:D(to),today:D('2027-12-01')});assert(z.ok&&z.rows.length>5);
+  for(const r of z.rows){assert(r.path.every((p,i)=>p[0]<=z.length+1&&(!i||p[0]>=r.path[i-1][0])),r.year+' leaves the graph');near(A.pathAt(r.path,z.length+1),r.ret);}
+}
 console.log('PASS lean only for a seasonal move beyond normal drift, stable in both halves, with enough years');
 
 // Entry = close before the range, exit = last close inside it, excursions from highs and lows.
