@@ -52,11 +52,16 @@ class DatabaseBackupIntegrationTest {
             assertEquals(original.queryForObject(sql,String.class),replica.queryForObject(sql,String.class),t);
         }
     }
+    /** Pooled connections that were just cut fail first, one per call; then opening a new one fails. */
+    void outage(){
+        for(int i=0;i<10;i++)
+            if(assertThrows(RuntimeException.class,()->app.queryForObject("SELECT 1",Integer.class),"a short interruption does not switch") instanceof org.springframework.jdbc.CannotGetJdbcConnectionException)return;
+        fail("The database still accepts connections");
+    }
     /** The original stops answering and stays away long enough for the replica to take over. */
     void failOver(){
         available(ORIGINAL,false);
-        // The first call may still get a connection that has just been cut; the second must open a new one.
-        for(int i=0;i<2;i++)assertThrows(RuntimeException.class,()->app.queryForObject("SELECT 1",Integer.class),"a short interruption does not switch");
+        outage();
         assertFalse(db.onReplica());
         now.addAndGet(FailoverDataSource.OUTAGE_MS+1000);
         assertEquals(1,app.queryForObject("SELECT 1",Integer.class),"the caller continues on the replica");
@@ -110,7 +115,7 @@ class DatabaseBackupIntegrationTest {
     }
     @Test void neverSwitchesToAnEmptyReplica(){
         available(ORIGINAL,false);
-        for(int i=0;i<2;i++)assertThrows(RuntimeException.class,()->app.queryForObject("SELECT 1",Integer.class));
+        outage();
         now.addAndGet(FailoverDataSource.OUTAGE_MS+1000);
         assertThrows(RuntimeException.class,()->app.queryForObject("SELECT 1",Integer.class));assertFalse(db.onReplica());
     }
