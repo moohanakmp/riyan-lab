@@ -58,7 +58,10 @@
       if(start<=bars[0][0])break;
       if(end>=from||end>=today)continue;
       const m=measure(bars,start,end),label=new Date(start*DAY).getUTCFullYear();
-      if(m)rows.push({...m,year:label});else skipped.push(label);
+      if(!m){skipped.push(label);continue;}
+      // Place each close on the same calendar date of the chosen range, so 29 February never shifts the days after it.
+      const path=m.path.map(([d,v])=>[d?Math.max(1,Math.min(length+1,shiftYears(start+d-1,-k)-from+1)):0,v]);
+      rows.push({...m,path,year:label});
     }
     if(!rows.length)return {ok:false,reason:'No complete past range for these dates.',skipped};
     // Baseline: every range of the same length in the same span of years, whatever the season.
@@ -86,7 +89,7 @@
     const verdict=n<MIN_YEARS?'NOT ENOUGH HISTORY':!lean?'NO CLEAR EDGE':(strong?'':'WEAK ')+'LEAN '+(lean>0?'BUY':'SELL');
     const grid=[];
     for(let d=0;d<=length+1;d++){
-      const at=rows.map(r=>{let v=0;for(const p of r.path){if(p[0]>d)break;v=p[1];}return v;});
+      const at=rows.map(r=>pathAt(r.path,d));
       grid.push({d,lo:Math.min(...at),q25:quantile(at,.25),mid:median(at),q75:quantile(at,.75),hi:Math.max(...at)});
     }
     const excursion=dir=>{const bad=rows.map(r=>dir>0?-r.down:r.up),good=rows.map(r=>dir>0?r.up:-r.down);
@@ -294,7 +297,17 @@
     return {ok:true,price,long,short,lead,call:go?(lead.dir>0?'BUY':'SELL'):'NO TRADE',missing};
   }
 
-  root.KmrAi={parseDay,iso,shiftYears,wilson,quantile,seasonal,measure,progress,structure,netRatio,decide,zoneState,zonesFor,S,MIN_YEARS};
+  // Value of a year's path on day d: the last close on or before it.
+  function pathAt(path,d){let v=0;for(const p of path){if(p[0]>d)break;v=p[1];}return v;}
+  // Moves label positions apart to at least `gap`, keeping their order and staying within min..max.
+  function spreadOut(at,gap,min,max){
+    const order=at.map((y,i)=>[y,i]).sort((a,b)=>a[0]-b[0]),out=[];let last=min-gap;
+    for(const o of order){o[0]=Math.max(o[0],last+gap);last=o[0];}
+    let next=max+gap;
+    for(const o of order.reverse()){o[0]=Math.min(o[0],next-gap);next=o[0];out[o[1]]=o[0];}
+    return out;
+  }
+  root.KmrAi={pathAt,spreadOut,parseDay,iso,shiftYears,wilson,quantile,seasonal,measure,progress,structure,netRatio,decide,zoneState,zonesFor,S,MIN_YEARS};
   if(typeof module!=='undefined')module.exports=root.KmrAi;
   if(typeof document==='undefined')return;
 
@@ -407,24 +420,44 @@
     else h+='<p class="ai-text"><b>Past years:</b> '+esc(s.reason)+'</p>';
     return '<section class="ai-card"><h2>Combined result · '+NAMES[sym]+'</h2>'+h+'<p class="ai-warn">'+esc(REPLAY)+'</p></section>';
   }
+  // One line per past year. Last year keeps its own colour, a tapped year turns white, the rest stay grey.
+  const lastYear=r=>new Date(r.season.from*864e5).getUTCFullYear()-1;
+  const lineKind=(r,year)=>year===r.pick?'pick':year===lastYear(r)?'last':'old';
   function fan(r){
-    const s=r.season,g=s.grid,W=Math.max(280,Math.min(900,($('aiResult').clientWidth||340)-30)),H=230,L=6,R=68,T=12,B=24;
-    const base=r.base,sf=r.live||s.actual;
+    const s=r.season,g=s.grid,n=s.rows.length,W=Math.max(280,Math.min(900,($('aiResult').clientWidth||340)-30)),H=Math.max(300,n*14+50),L=6,R=88,T=12,B=24;
+    const sf=r.live||s.actual,days=s.length+1;
     const vals=[...g.flatMap(p=>[p.lo,p.hi]),...(sf?sf.path.map(p=>p[1]):[])],lo=Math.min(0,...vals),hi=Math.max(0,...vals),span=hi-lo||.01;
-    const x=d=>L+d/(s.length+1)*(W-L-R),y=v=>T+(hi-v)/span*(H-T-B),pt=(d,v)=>x(d).toFixed(1)+','+y(v).toFixed(1);
-    const area=(a,b)=>'M'+g.map(p=>pt(p.d,p[a])).join('L')+'L'+[...g].reverse().map(p=>pt(p.d,p[b])).join('L')+'Z',line=pts=>'M'+pts.map(p=>pt(p[0],p[1])).join('L');
-    const end=g[g.length-1],label=v=>Number.isFinite(base)?money(r.q.sym,base*(1+v)):pct(v);
-    // End labels: keep at least 13px between them.
-    const marks=[['hi',end.hi],['q75',end.q75],['mid',end.mid],['q25',end.q25],['lo',end.lo]].map(([k,v])=>({k,v,at:y(v)}));
-    const placed=[];for(const key of ['mid','hi','lo','q75','q25']){const m=marks.find(z=>z.k===key);if(placed.every(z=>Math.abs(z.at-m.at)>=13))placed.push(m);}
-    let v='<svg class="ai-fan" id="aiFan" width="'+W+'" height="'+H+'" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="What price did over these dates in '+s.n+' past years. Median end '+pct(end.mid)+', middle half '+pct(end.q25)+' to '+pct(end.q75)+', full range '+pct(end.lo)+' to '+pct(end.hi)+'.">';
-    v+='<path class="ai-wide" d="'+area('hi','lo')+'"/><path class="ai-half" d="'+area('q75','q25')+'"/><line class="ai-zero" x1="'+L+'" x2="'+(W-R)+'" y1="'+y(0).toFixed(1)+'" y2="'+y(0).toFixed(1)+'"/><path class="ai-mid" d="'+line(g.map(p=>[p.d,p.mid]))+'"/>';
+    const x=d=>L+d/days*(W-L-R),y=v=>T+(hi-v)/span*(H-T-B),pt=(d,v)=>x(d).toFixed(1)+','+y(v).toFixed(1);
+    const line=pts=>'M'+pts.map(p=>pt(p[0],p[1])).join('L');
+    const area=(a,b)=>'M'+g.map(p=>pt(p.d,p[a])).join('L')+'L'+[...g].reverse().map(p=>pt(p.d,p[b])).join('L')+'Z';
+    const at=spreadOut(s.rows.map(z=>y(z.ret)),14,T,H-B),rank={old:0,last:1,pick:2};
+    const years=s.rows.map((z,i)=>({z,at:at[i],kind:lineKind(r,z.year)})).sort((a,b)=>rank[a.kind]-rank[b.kind]);
+    let v='<svg class="ai-fan" id="aiFan" width="'+W+'" height="'+H+'" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Price move over these dates, one line for each of '+n+' past years. '+s.rows.map(z=>z.year+' '+pct(z.ret)).join(', ')+'.">';
+    v+='<path class="ai-wide" d="'+area('hi','lo')+'"/><path class="ai-half" d="'+area('q75','q25')+'"/><line class="ai-zero" x1="'+L+'" x2="'+(W-R)+'" y1="'+y(0).toFixed(1)+'" y2="'+y(0).toFixed(1)+'"/>';
+    v+=years.filter(o=>o.kind==='old').map(o=>yearLine(o)).join('')+'<path class="ai-mid" d="'+line(g.map(p=>[p.d,p.mid]))+'"/>'+years.filter(o=>o.kind!=='old').map(o=>yearLine(o)).join('');
     if(sf)v+='<path class="ai-now" d="'+line(sf.path)+'"/>';
-    v+=placed.map(m=>'<text x="'+(W-R+5)+'" y="'+(m.at+4).toFixed(1)+'"'+(m.k==='mid'?' class="ai-strong"':'')+'>'+label(m.v)+'</text>').join('');
+    v+=years.map(o=>'<path class="ai-lead" d="M'+(W-R)+','+y(o.z.ret).toFixed(1)+'L'+(W-R+8)+','+o.at.toFixed(1)+'"/><text class="ai-end-'+o.kind+'" data-ai-year="'+o.z.year+'" x="'+(W-R+11)+'" y="'+(o.at+4).toFixed(1)+'">'+o.z.year+' '+pct(o.z.ret)+'</text>').join('');
     v+='<text x="'+L+'" y="'+(H-6)+'">'+esc(shortDay(s.from))+'</text><text x="'+(W-R)+'" y="'+(H-6)+'" text-anchor="end">'+esc(shortDay(s.to))+'</text><line class="ai-cross" id="aiCross" y1="'+T+'" y2="'+(H-B)+'" x1="-9" x2="-9"/></svg>';
-    fan.at=px=>{const d=Math.max(0,Math.min(s.length+1,Math.round((px-L)/(W-L-R)*(s.length+1)))),p=g[d];$('aiCross')?.setAttribute('x1',x(d));$('aiCross')?.setAttribute('x2',x(d));
-      const read=$('aiFanRead');if(read)read.textContent=(d?niceDay(s.from+d-1):'Start')+': median '+label(p.mid)+' ('+pct(p.mid)+'), middle half '+label(p.q25)+' to '+label(p.q75)+', full range '+label(p.lo)+' to '+label(p.hi)+'.';};
+    fan.at=px=>{r.day=Math.max(0,Math.min(days,Math.round((px-L)/(W-L-R)*days)));readDay();};
+    fan.mark=()=>{const c=$('aiCross');if(c&&r.day!=null){c.setAttribute('x1',x(r.day));c.setAttribute('x2',x(r.day));}};
     return v;
+    function yearLine(o){return '<path class="ai-year ai-'+o.kind+'" d="'+line([...o.z.path,[days,o.z.ret]])+'"/>';}
+  }
+  // Every value for one day: the tapped year (or last year), this year, and the middle of all years.
+  function dayHtml(r){
+    const s=r.season,d=r.day==null?s.length+1:r.day,p=s.grid[d],sf=r.live||s.actual,years=[r.pick,lastYear(r)].filter((y,i,a)=>a.indexOf(y)===i).map(y=>s.rows.find(z=>z.year===y)).filter(Boolean);
+    const cell=(k,name,v,price)=>'<div><i class="k-'+k+'"></i><span>'+name+'</span><b class="'+tone(v)+'">'+pct(v)+'</b><em>'+price+'</em></div>';
+    let h='<h4>'+(d?esc(shortDay(s.from+d-1)):'Start')+'</h4>';
+    h+=years.map(z=>{const v=pathAt(z.path,d);return cell(lineKind(r,z.year),z.year,v,money(r.q.sym,z.entry*(1+v))+' then');}).join('');
+    if(sf){const reached=sf.path[sf.path.length-1][0]>=d||!r.live,v=pathAt(sf.path,d);h+=reached?cell('now',r.live?'This year':'Chosen',v,money(r.q.sym,sf.entry*(1+v))):'<div><i class="k-now"></i><span>This year</span><b>—</b><em>not reached yet</em></div>';}
+    return h+cell('mid','Median',p.mid,Number.isFinite(r.base)?'would be '+money(r.q.sym,r.base*(1+p.mid)):'middle of '+s.n+' years');
+  }
+  function readDay(){const el=$('aiDay');if(!el||!result)return;el.innerHTML=dayHtml(result);if(fan.mark)fan.mark();}
+  function pickYear(year){
+    if(!result||!result.season.ok)return;
+    result.pick=result.pick===year?null:year;
+    $('aiFan').outerHTML=fan(result);readDay();
+    document.querySelectorAll('#aiYearPick button').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.aiYear===result.pick)));
   }
   function pastHtml(r){
     const s=r.season,q=r.q;if(!s.ok)return '';
@@ -432,7 +465,10 @@
     let h='<section class="ai-card"><h2>Same dates in past years</h2><p class="ai-text">'+esc(niceDay(q.from)+' to '+niceDay(q.to))+', compared with the same dates in '+s.n+' past year'+(s.n===1?'':'s')+(s.skipped.length?' (no complete data for '+esc(s.skipped.join(', '))+')':'')+'.</p>';
     h+='<div class="ai-tiles">'+tile('BUY won',s.buy.wins+' of '+s.n)+tile('SELL won',s.sell.wins+' of '+s.n)+tile('Typical move',pct(s.median),tone(s.median))+tile('Normal '+(s.length+1)+'-day move',pct(s.baseMedian),tone(s.baseMedian))+'</div>';
     h+='<p class="ai-text">Price rose in '+s.ups+' of '+s.n+' years. With so few years the true rate could be anywhere from '+share(s.range[0])+' to '+share(s.range[1])+'. Any '+(s.length+1)+'-day window in those years rose '+share(s.baseUp)+' of the time.</p>';
-    h+='<h3>Projection: what past years did, not a forecast</h3><div class="ai-legend"><span><i class="k-mid"></i>Median</span><span><i class="k-half"></i>Middle half of years</span><span><i class="k-wide"></i>Every year</span>'+(sf?'<span><i class="k-now"></i>'+(r.live?'This year so far':'What happened')+'</span>':'')+'</div>'+fan(r)+'<p class="ai-read" id="aiFanRead" aria-live="polite">By '+esc(niceDay(q.to))+': median '+at(end.mid)+', middle half '+at(end.q25)+' to '+at(end.q75)+', full range '+at(end.lo)+' to '+at(end.hi)+'. Touch the chart to read a day.</p>';
+    const last=s.rows.find(z=>z.year===lastYear(r));
+    h+='<h3>Every past year on one graph</h3><div class="ai-legend">'+(sf?'<span><i class="k-now"></i>'+(r.live?'This year so far':'What happened')+'</span>':'')+(last?'<span><i class="k-last"></i>'+last.year+' (year before)</span>':'')+'<span><i class="k-old"></i>Older years</span><span><i class="k-mid"></i>Median</span><span><i class="k-half"></i>Middle half of years</span><span><i class="k-wide"></i>Full range</span></div>'+fan(r);
+    h+='<p class="ai-hint">Tap a year to highlight it. Touch the graph to read a day.</p><div class="ai-ranges" id="aiYearPick" role="group" aria-label="Highlight a year">'+s.rows.map(z=>'<button type="button" data-ai-year="'+z.year+'" aria-pressed="'+(z.year===r.pick)+'">'+z.year+'</button>').join('')+'</div><div class="ai-day" id="aiDay" aria-live="polite">'+dayHtml(r)+'</div>';
+    h+='<p class="ai-text">By '+esc(niceDay(q.to))+', half of the years ended between '+at(end.q25)+' and '+at(end.q75)+', and all of them between '+at(end.lo)+' and '+at(end.hi)+'. Every line starts at 0% from the last close before '+esc(shortDay(q.from))+' and follows the same calendar dates. The median mixes '+s.n+' years; it is not a forecast.</p>';
     h+='<h3>Is it a real pattern? <b>'+esc(s.verdict)+'</b></h3><p class="ai-text">A '+(s.side>0?'buy':'sell')+' lean needs all of these:</p>'+ticks(s.checks);
     h+='<h3>How far it went against the trade</h3><div class="ai-scroll"><table><thead><tr><th>Side</th><th>Typical</th><th>8 of 10 years within</th><th>Worst year</th><th>Typical best gain</th></tr></thead><tbody>'+
       [['BUY',s.buy],['SELL',s.sell]].map(([n,e])=>'<tr><th>'+n+'</th><td>'+share1(e.typical)+'</td><td>'+share1(e.wide)+'</td><td>'+share1(e.worst)+' ('+e.worstYear+')</td><td>'+share1(e.best)+'</td></tr>').join('')+'</tbody></table></div>';
@@ -489,8 +525,9 @@
       $('aiSym').addEventListener('change',setCosts);$('aiFrom').addEventListener('change',()=>markPreset(''));$('aiTo').addEventListener('change',()=>markPreset(''));
       $('aiForm').addEventListener('submit',e=>{e.preventDefault();analyse();});
       $('aiForm').addEventListener('click',e=>{const b=e.target.closest('[data-ai-range]');if(b)setRange(b.dataset.aiRange);});
-      const move=e=>{const svg=e.target.closest&&e.target.closest('#aiFan');if(svg&&fan.at)fan.at(e.clientX-svg.getBoundingClientRect().left);};
+      const move=e=>{const svg=e.target.closest&&!e.target.closest('[data-ai-year]')&&e.target.closest('#aiFan');if(svg&&fan.at)fan.at(e.clientX-svg.getBoundingClientRect().left);};
       $('aiResult').addEventListener('pointermove',move);$('aiResult').addEventListener('pointerdown',move);
+      $('aiResult').addEventListener('click',e=>{const y=e.target.closest('[data-ai-year]');if(y)pickYear(+y.dataset.aiYear);});
       let width=root.innerWidth;root.addEventListener('resize',()=>{if(root.innerWidth!==width){width=root.innerWidth;if($('tai').style.display!=='none')show();}});
     }
   }

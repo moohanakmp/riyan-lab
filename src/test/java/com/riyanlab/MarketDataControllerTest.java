@@ -8,6 +8,24 @@ class MarketDataControllerTest {
         return auth;
     }
     @Test @SuppressWarnings({"unchecked","rawtypes"})
+    void aBurstOfDifferentFeedsQueuesInsteadOfFailing() throws Exception {
+        var client=org.mockito.Mockito.mock(java.net.http.HttpClient.class);
+        var upstream=org.mockito.Mockito.mock(java.net.http.HttpResponse.class);
+        org.mockito.Mockito.when(upstream.statusCode()).thenReturn(200);
+        org.mockito.Mockito.when(upstream.body()).thenReturn("{}");
+        var active=new java.util.concurrent.atomic.AtomicInteger();var peak=new java.util.concurrent.atomic.AtomicInteger();
+        org.mockito.Mockito.when(client.send(org.mockito.ArgumentMatchers.any(java.net.http.HttpRequest.class),org.mockito.ArgumentMatchers.any(java.net.http.HttpResponse.BodyHandler.class))).thenAnswer(call->{
+            peak.accumulateAndGet(active.incrementAndGet(),Math::max);Thread.sleep(100);active.decrementAndGet();return upstream;
+        });
+        var controller=new MarketDataController(signedIn(),client);
+        try(var pool=java.util.concurrent.Executors.newFixedThreadPool(18)) {
+            var answers=new java.util.ArrayList<java.util.concurrent.Future<Integer>>();
+            for(int i=1;i<=18;i++){int limit=i;answers.add(pool.submit(()->controller.publicData("https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=1h&limit="+limit).getStatusCode().value()));}
+            for(var answer:answers)assertEquals(200,answer.get(10,java.util.concurrent.TimeUnit.SECONDS));
+        }
+        assertTrue(peak.get()<=MarketDataController.MAX_UPSTREAM,"provider limit still holds");
+    }
+    @Test @SuppressWarnings({"unchecked","rawtypes"})
     void oneUserCannotDriveUnlimitedUpstreamTrafficButCachedAnswersStayFree() throws Exception {
         var client=org.mockito.Mockito.mock(java.net.http.HttpClient.class);
         var upstream=org.mockito.Mockito.mock(java.net.http.HttpResponse.class);
